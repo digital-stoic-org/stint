@@ -29,6 +29,8 @@ claude plugin test <path-to>/stint
 | `/rejoin [stream]` | The car goes back on track: the notes of a stream are injected as the first message of a new session. With no stream it takes the only notes file of the folder, lists them when there are several, and says so when there are none. |
 | `/brief @name <task>` | A prompt template, no code of its own: it asks the model to brief a session (`@name` from ListAgents) or a sub-agent for the task, by the two crew lines on what a brief holds and on the human gate (the same words as in the Crew block). Typed as `/stint:brief` while the team plugin is loaded, whose `/team:brief` skill shares the name. |
 
+After the `/clear` of a `/pit`, the last messages before it stay on screen above the notes, as dim lines (`stint: you: ...`, `stint: agent: ...`): your prompts and the agent's answers, not tool calls, nor the notes a pit injected, nor the rows Claude Code writes for you (commands, shell, notifications, a compaction summary). The model never reads them; the fresh context holds the notes alone. How many: option `keep` (`/config`, row `stint · Keep`, or `pluginConfigs.stint.options.keep` as a string such as `"3"`), from `0` (none) to `10`, `2` by default; any other value counts as unset, so 2. A change counts from the next pit. A long message is cut to fit one 2,000-character line.
+
 At session start, if the folder holds notes and no stream is set, the board reads `notes found: /rejoin x` (the status line `Notes for stream "x" found: /rejoin x` where there is no band).
 
 A `/pit` is refused, and nothing is cleared, when the save fails, when another `/pit` is running, or when the context is at 95% of the limit where Claude Code compacts on its own: the save runs in that same context and would fail there.

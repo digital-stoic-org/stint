@@ -78,6 +78,13 @@ Write a message only when something changes. The rest of the time stay silent.
 Questions go to me, in this window.
 After my go, read the \`read_first\` files before acting.`
 
+// A message stint injected (in this process or another): it ends with the rules of injectText.
+const AUTO_TAIL = 'After my go, read the `read_first` files before acting.'
+export const isInjected = (text: string) => {
+  const t = text.trimEnd()
+  return t.endsWith(UNPACK_RULES.trimEnd()) || t.endsWith(AUTO_TAIL)
+}
+
 // The text injected as the first message: the notes, then the rules (the auto-pit variant when `auto` is the line to show first).
 export const injectText = (notes: string, auto?: string, kind: AutoKind = 'idle', warn?: string) =>
   `${notes.trimEnd()}\n\n${auto === undefined ? UNPACK_RULES : autoUnpackRules(auto, kind, warn)}`

@@ -49,6 +49,7 @@ import {
 } from '../hooks/pit.ts'
 import { CHECKPOINT_KEY, RULE_BLOCK, RULE_TEXT, journalRule, unionEntries } from '../hooks/checkpoint.ts'
 import { LIFECYCLE_KEY, forbiddenStream, otherMode, streamDirNames, streamPaths } from '../hooks/paths.ts'
+import { keepSetting, keptLine, keptMessages, setKeep } from '../hooks/keep.ts'
 import { LIFECYCLE_BLOCK, SCRATCH_PREFIXES, WORK_MARKER, isChantier, lifecycleText, promoteCheck, promoteLines, rewritePaths, sweepLine, sweepPlan, withLifecycle } from '../hooks/lifecycle.ts'
 import { CREW_BLOCK, CREW_KEY, CREW_STORE, CREW_TEXT, addSample, crewText } from '../hooks/crew.ts'
 import { PHASE_FOLLOW_TURNS, PHASE_HINT, phaseHintText } from '../hooks/pit.ts'
@@ -541,6 +542,9 @@ type World = {
   draft: string | null
   cwd?: string
   root?: string
+  // the transcript $.session.messages() reads, or 'throws'; the lines $.ui.log put in the transcript (not the debug log)
+  messages?: { role: 'user' | 'assistant'; text: string; toolUses?: unknown[]; toolResults?: unknown[] }[] | 'throws'
+  logs: string[]
 }
 
 function world(on: On, forkText: string | null, now = 1_000_000): World {
@@ -564,6 +568,7 @@ function world(on: On, forkText: string | null, now = 1_000_000): World {
     idleRow: null,
     mode: 'on',
     draft: '',
+    logs: [],
   }
   on('store.get', (_$, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_$, e) => (w.store.set(e.key, e.value), { value: undefined }))
@@ -622,7 +627,12 @@ function world(on: On, forkText: string | null, now = 1_000_000): World {
   })
   on('ui.status', (_$, e) => (w.statuses.push(e.text), { value: undefined }))
   on('ui.toast', (_$, e) => (w.toasts.push(e.text), { value: undefined }))
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => (e.to !== 'debug' && w.logs.push(e.text), { value: undefined }))
+  on('session.messages', (_$, e) => {
+    if (w.messages === 'throws') throw new Error('transcript down')
+    const rows = (w.messages ?? []).map(m => ({ toolUses: [], ...m }))
+    return { value: 'last' in e && e.last !== undefined ? rows.slice(-e.last) : rows } as never
+  })
   on('classic.SessionStart', () => ({}))
   on('classic.UserPromptSubmit', () => ({}))
   on('command.run', { command: 'clear' }, () => {
@@ -3295,4 +3305,232 @@ test('lifecycle on: a promote clause counts as a pit-hint signal like phase: (sa
   await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))
   expect(await boardNow($)).not.toContain(PHASE_HINT)
   expect(w.forkPrompts).toHaveLength(0)
+})
+
+// ---------- keep: the last messages stay visible after the /clear of a /pit ----------
+// A message is a prompt of the user or an answer of the agent: tool calls, tool results and stint's own notes injection are not.
+// The host gives one row per content block: the text an agent writes before a tool call is a row of its own, with no tool use, and the
+// tool call is the next row (seen with $.session.messages on a real host). So is a thinking block, as an assistant row with no text.
+
+const TALK = [
+  { role: 'user' as const, text: 'old question' },
+  { role: 'assistant' as const, text: 'old answer' },
+  { role: 'user' as const, text: 'fix the parser' },
+  { role: 'assistant' as const, text: '' },
+  { role: 'assistant' as const, text: 'Let me read it.' },
+  { role: 'assistant' as const, text: '', toolUses: [{ tool: 'Read' }] },
+  { role: 'user' as const, text: '', toolResults: [{ text: 'file' }] },
+  { role: 'assistant' as const, text: 'Fixed: the parser skips blank lines.' },
+]
+
+test('keep: after the /clear of a /pit, the last 2 messages show in the transcript, not sent to the model', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = TALK
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['you: fix the parser', 'agent: Fixed: the parser skips blank lines.'])
+  // the model gets the notes alone
+  expect(w.submits).toEqual([`${(w.files.get(NOTES) ?? '').trimEnd()}\n\n${UNPACK_RULES}`])
+})
+
+test('keep: the option sets how many (3 here)', { options: { keep: '3' } }, async ($, on) => {
+  const w = world(on, OK())
+  w.messages = TALK
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['agent: old answer', 'you: fix the parser', 'agent: Fixed: the parser skips blank lines.'])
+})
+
+test('keep: 0 shows none', { options: { keep: '0' } }, async ($, on) => {
+  const w = world(on, OK())
+  w.messages = TALK
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual([])
+  expect(w.submits).toHaveLength(1)
+})
+
+test('keep: the notes stint injected after the last pit are not a message', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = TALK
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  // the next stint: the injected notes, then one answer
+  w.messages = [...TALK, { role: 'user', text: w.submits[0]! }, { role: 'assistant', text: 'Notes read.' }]
+  w.logs = []
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['agent: Fixed: the parser skips blank lines.', 'agent: Notes read.'])
+})
+
+test('keep: /pit --save clears nothing and shows nothing; an unreadable transcript still pits', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = TALK
+  await fresh($)
+  await pit($, 'proj --save')
+  await clear($)
+  expect(w.logs).toEqual([])
+  w.messages = 'throws'
+  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual([])
+  expect(w.submits).toHaveLength(1)
+})
+
+test('keep: notes injected by another process, or before a mod reload, are not a message either', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = [
+    { role: 'user', text: 'fix the parser' },
+    { role: 'user', text: `stream: proj\ngoal: g\n\n${UNPACK_RULES}` },
+    { role: 'assistant', text: 'Ready.' },
+    { role: 'user', text: 'stream: proj\n\nYour first line is exactly this, with nothing before it:\n...\nAfter my go, read the `read_first` files before acting.' },
+  ]
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['you: fix the parser', 'agent: Ready.'])
+})
+
+test('keep: rows the host writes for the user (commands, shell, task notifications, an interruption) are not a message', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = [
+    { role: 'user', text: 'fix the parser' },
+    { role: 'user', text: '<command-name>/model</command-name>' },
+    { role: 'user', text: '<bash-input>ls</bash-input>' },
+    { role: 'user', text: '<task-notification>done</task-notification>' },
+    { role: 'user', text: '[Request interrupted by user]' },
+    { role: 'assistant', text: 'Fixed.' },
+  ]
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['you: fix the parser', 'agent: Fixed.'])
+})
+
+test('keep: a long agentic turn (300 rows of narration and tools) still keeps the prompt that started it', async ($, on) => {
+  const w = world(on, OK())
+  const tools = Array.from({ length: 100 }, () => [
+    { role: 'assistant' as const, text: 'Reading the next file.' },
+    { role: 'assistant' as const, text: '', toolUses: [{ tool: 'Read' }] },
+    { role: 'user' as const, text: '', toolResults: [{ text: 'x' }] },
+  ]).flat()
+  w.messages = [{ role: 'user', text: 'refactor the parser' }, ...tools, { role: 'assistant', text: 'Done.' }]
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['you: refactor the parser', 'agent: Done.'])
+})
+
+// Settings hold what the user typed: a value outside the choices "0".."10" (a number, out of range, a word) reads as the default and stint still loads.
+for (const keep of [3, '99', 'abc']) {
+  test(`keep: ${JSON.stringify(keep)} in settings is outside the choices and reads as the default`, { options: { keep } }, async ($, on) => {
+    const w = world(on, OK())
+    w.messages = TALK
+    await fresh($)
+    await pit($)
+    await w.clock.advance(5)
+    await clear($)
+    expect(w.logs).toEqual(['you: fix the parser', 'agent: Fixed: the parser skips blank lines.'])
+  })
+}
+
+// Rows captured with $.session.messages on a real host (Claude Code 2.1.334): a skill's slash command starts a turn that runs a tool,
+// then a /compact leaves its summary as a user row, followed by the rows of the /compact command itself.
+const SKILL_TURN = [
+  { role: 'user' as const, text: 'Reply with exactly: answer one.' },
+  { role: 'assistant' as const, text: '' },
+  { role: 'assistant' as const, text: 'answer one.' },
+  { role: 'user' as const, text: '<command-message>probe:hello</command-message>\n<command-name>/probe:hello</command-name>' },
+  { role: 'assistant' as const, text: '', toolUses: [{ tool: 'Bash' }] },
+  { role: 'user' as const, text: '', toolResults: [{ text: 'hi' }] },
+  { role: 'assistant' as const, text: 'skill done' },
+]
+const COMPACTED = [
+  { role: 'user' as const, text: 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Primary Request and Intent: ...' },
+  { role: 'assistant' as const, text: 'noted.' },
+  { role: 'user' as const, text: '<command-name>/compact</command-name>\n            <command-message>compact</command-message>' },
+  { role: 'user' as const, text: '<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>' },
+  { role: 'user' as const, text: 'Reply with exactly: after compact.' },
+  { role: 'assistant' as const, text: '' },
+  { role: 'assistant' as const, text: 'after compact.' },
+]
+
+test('keep: a turn started by a slash command that runs a tool keeps the answer before it', async ($, on) => {
+  const w = world(on, OK())
+  w.messages = SKILL_TURN
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['agent: answer one.', 'agent: skill done'])
+})
+
+test('keep: the summary a /compact leaves is not a message', { options: { keep: '4' } }, async ($, on) => {
+  const w = world(on, OK())
+  w.messages = COMPACTED
+  await fresh($)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['agent: noted.', 'you: Reply with exactly: after compact.', 'agent: after compact.'])
+})
+
+test('keep: a change in /config counts from the next pit', async ($, on) => {
+  const w = world(on, OK())
+  on('config.set', { key: 'stint.keep' }, (_$, e) => ({ value: e.value }))
+  w.messages = TALK
+  await fresh($)
+  await $.config.set({ key: 'stint.keep', value: '1', previous: '2', provider: { plugin: 'stint', tier: 'plugin' }, origin: { kind: 'composer' } } as never)
+  await pit($)
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.logs).toEqual(['agent: Fixed: the parser skips blank lines.'])
+})
+
+test('keptMessages + setKeep: what counts as a message, the cap per line, the option read', () => {
+  const row = (role: 'user' | 'assistant', text: string, extra = {}) => ({ role, text, toolUses: [], ...extra })
+  const rows = [
+    row('user', '<command-name>/pit</command-name>'),
+    row('user', 'NOTES'),
+    row('assistant', 'x'.repeat(3000)),
+    row('assistant', '   '),
+  ]
+  expect(keptMessages(rows, 5)).toEqual([{ role: 'user', text: 'NOTES' }, { role: 'assistant', text: 'x'.repeat(2000) }])
+  expect(keptMessages(rows, 0)).toEqual([])
+  // text the agent writes before a tool call is narration, not an answer, until the next prompt; an earlier answer still counts
+  const turn = [
+    row('user', 'q1'),
+    row('assistant', 'a1'),
+    row('user', 'q2'),
+    row('assistant', 'Let me look.'),
+    row('assistant', '', { toolUses: [{ tool: 'Read' }] }),
+    row('user', '', { toolResults: [{ text: 'r' }] }),
+    row('assistant', 'Found it.'),
+  ]
+  expect(keptMessages(turn, 5)).toEqual([{ role: 'user', text: 'q1' }, { role: 'assistant', text: 'a1' }, { role: 'user', text: 'q2' }, { role: 'assistant', text: 'Found it.' }])
+  // an interrupted turn keeps its prompt, not the narration
+  expect(keptMessages([...turn.slice(0, 6), row('user', '[Request interrupted by user]')], 2)).toEqual([{ role: 'assistant', text: 'a1' }, { role: 'user', text: 'q2' }])
+  expect(keptLine({ role: 'user', text: 'q' })).toBe('you: q')
+  // the line fits the 2,000 characters the terminal draws, the cut marked
+  const long = keptLine({ role: 'assistant', text: 'x'.repeat(2000) })
+  expect(long).toHaveLength(2000)
+  expect(long.endsWith('x…')).toBe(true)
+  for (const [value, n] of [[3, 3], ['4', 4], [0, 0], [-1, 0], [99, 10], [2.5, 2], ['0x5', 2], ['x', 2], [undefined, 2]] as const) {
+    setKeep(value)
+    expect(keepSetting()).toBe(n)
+  }
+  setKeep(2)
 })

@@ -17,6 +17,7 @@ import type { AutoKind, AutoMark, CeilingGate } from './autopit.ts'
 import { agentLinesOf, AGENTS_UNKNOWN, assemble, parseFork, parseForkBody, stintOf, takeEntries } from './notes.ts'
 import type { AgentLike, Keyed } from './notes.ts'
 import { forkFailure, forkPrompt, injectText, overwriteWarning, UNPACK_RULES } from './prompts.ts'
+import { KEEP_LOOKBACK, type Kept, keepSetting, keptLine, keptMessages } from './keep.ts'
 
 export { AUTOPIT_CEILING, AUTOPIT_MIN_TOKENS, NOTES_DIR }
 // The pure parts moved out of this file (LS); everything they export stays importable from here.
@@ -40,7 +41,8 @@ const ERROR_TOAST_MS = 12_000
 // ---------- module state (survives /clear, lost on mod reload; the pending injection is backed up in $.store) ----------
 
 // `sid`: the session of the pit, kept only while debug is on.
-type Pending = { text: string; createdAt: number; root: string; stream: string; sid?: string | undefined; auto?: AutoMark | undefined; warn?: string | undefined }
+// `kept`: the last messages before the pit, shown again after the /clear (keep.ts).
+type Pending = { text: string; createdAt: number; root: string; stream: string; sid?: string | undefined; auto?: AutoMark | undefined; warn?: string | undefined; kept?: Kept[] | undefined }
 
 let pending: Pending | null = null
 // Notes path -> the text this session last wrote or read there; a different text at pit time means another session rewrote the file.
@@ -743,7 +745,8 @@ async function runPit($: EngineInterface, argStream: string | undefined, auto?: 
     await savedOnly($, stream, built)
     return { text: `pit: saved ${paths.rel} (no clear)${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${built.warn ? `\n${built.warn}` : ''}${shared}` }
   }
-  pending = { text: built.state, createdAt: await $.clock.now(), root: cwd, stream, ...(debugOn() ? { sid: await sidNow($) } : {}), ...(auto ? { auto } : {}), ...(auto && built.warn ? { warn: built.warn } : {}) }
+  const kept = await keptNow($)
+  pending = { text: built.state, createdAt: await $.clock.now(), root: cwd, stream, ...(debugOn() ? { sid: await sidNow($) } : {}), ...(auto ? { auto } : {}), ...(auto && built.warn ? { warn: built.warn } : {}), ...(kept.length > 0 ? { kept } : {}) }
   try {
     await persist($)
     trace($, 'pending.persisted', { ok: true }, stream)
@@ -778,6 +781,23 @@ async function runPit($: EngineInterface, argStream: string | undefined, auto?: 
     )
   })
   return { text: `pit: saved ${paths.rel}${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${!auto && built.warn ? `\n${built.warn}` : ''}${shared}` }
+}
+
+// The messages a pit keeps on screen; an unreadable transcript keeps none and never stops the pit.
+async function keptNow($: EngineInterface): Promise<Kept[]> {
+  if (keepSetting() === 0) return []
+  try {
+    let kept: Kept[] = []
+    for (const last of KEEP_LOOKBACK) {
+      const rows = await $.session.messages({ last })
+      if (!Array.isArray(rows)) return []
+      kept = keptMessages(rows, keepSetting())
+      if (kept.length >= keepSetting() || rows.length < last) break
+    }
+    return kept
+  } catch {
+    return []
+  }
 }
 
 async function rejoin($: EngineInterface, args: string) {
@@ -1206,6 +1226,12 @@ export function registerPit(on: On) {
     // Rail 3: the binding survives /clear; restore it when a mod reload lost it.
     if (boundArg === null) boundArg = armed.stream
     if (armed.auto) skipNextArm = true
+    // The last messages before the pit, on screen above the notes; the model gets the notes alone.
+    try {
+      for (const m of Array.isArray(armed.kept) ? armed.kept : []) $.ui.log(keptLine(m))
+    } catch {
+      // a display line never stops the notes
+    }
     inject($, armed.stream, armed.text, false, armed.auto ? { line: autoLine(armed.auto, streamPaths(armed.root, armed.stream, await modeOf($, armed.root)).rel), kind: armed.auto.kind === 'ceiling' ? 'ceiling' : 'idle', warn: armed.warn } : undefined)
     $.ui.toast(`Fresh session started with the notes of stream "${armed.stream}"`)
     return next(e)
