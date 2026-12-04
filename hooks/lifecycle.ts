@@ -71,15 +71,17 @@ const trimRoot = (root: string) => root.replace(/\/+$/, '')
 const dotdot = (p: string) => p.split('/').includes('..')
 
 // The static checks of one clause, no disk: absolute paths without `..`, the source a file under `<root>/.stint/<any stream>/work/` (D20),
-// the target inside the root and outside `.stint/` (D21). Returns the reason, or null when the clause may go on to the disk checks.
-export function promoteCheck(root: string, item: PromoteItem): string | null {
+// the target inside the project and outside `.stint/` (D21). Returns the reason, or null when the clause may go on to the disk checks.
+// `root` holds .stint/; `project`, where a target may go, is the session's own root (they differ in a linked worktree, whose notes live in the main checkout).
+export function promoteCheck(root: string, item: PromoteItem, project: string = root): string | null {
   const r = trimRoot(root)
+  const proj = trimRoot(project)
   for (const p of [item.src, item.dst]) if (!p.startsWith('/') || dotdot(p) || p.endsWith('/')) return 'path must be absolute, without ".." or a trailing slash'
   const base = `${r}/.stint/`
   const parts = item.src.startsWith(base) ? item.src.slice(base.length).split('/') : []
   if (parts.length < 3 || parts[0] === '' || parts[1] !== 'work' || parts.slice(2).some(s => s === '')) return 'not in a work/ folder of this project'
-  if (item.dst === `${r}/.stint` || item.dst.startsWith(`${r}/.stint/`)) return 'target inside .stint/'
-  if (!item.dst.startsWith(`${r}/`)) return 'target outside the project root'
+  if ([r, proj].some(x => item.dst === `${x}/.stint` || item.dst.startsWith(`${x}/.stint/`))) return 'target inside .stint/'
+  if (!item.dst.startsWith(`${proj}/`)) return 'target outside the project root'
   return null
 }
 

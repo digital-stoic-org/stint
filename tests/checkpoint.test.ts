@@ -255,7 +255,9 @@ function world(on: On, text?: string): FakeFs {
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => (store.set(e.key, e.value), { value: undefined }))
   on('store.delete', (_$, e) => (store.delete(e.key), { value: undefined }))
-  on('fs.stat', () => {
+  // One file, the journal: the project root has no `.git`.
+  on('fs.stat', (_$, e) => {
+    if (e.path.endsWith('/.git')) return { deny: 'ENOENT' }
     f.stats++
     const out = f.text === undefined ? { deny: 'ENOENT' } : { value: { kind: 'file', size: f.text.length, mtimeMs: f.mtime, isLink: false } }
     f.afterStat?.(f.stats)

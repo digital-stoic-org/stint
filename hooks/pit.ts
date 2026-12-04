@@ -40,7 +40,8 @@ const ERROR_TOAST_MS = 12_000
 // ---------- module state (survives /clear, lost on mod reload; the pending injection is backed up in $.store) ----------
 
 // `sid`: the session of the pit, kept only while debug is on.
-type Pending = { text: string; createdAt: number; root: string; stream: string; sid?: string | undefined; auto?: AutoMark | undefined; warn?: string | undefined }
+// `root` holds the notes; `sessionRoot`, the session root of the pit, is what a /clear must match (absent in an older entry, whose root was the session root).
+type Pending = { text: string; createdAt: number; root: string; sessionRoot?: string | undefined; stream: string; sid?: string | undefined; auto?: AutoMark | undefined; warn?: string | undefined }
 
 let pending: Pending | null = null
 // Notes path -> the text this session last wrote or read there; a different text at pit time means another session rewrote the file.
@@ -141,7 +142,7 @@ async function readOptional($: EngineInterface, path: string): Promise<string | 
   return (await $.fs.exists(path)) ? await $.fs.read(path) : null
 }
 
-// The project root: where the session started. A shell `cd` moves the cwd but not the root, and /clear resets the cwd to the root, so notes and the pending match are anchored here. Falls back to the cwd when the host gives no root. Function declaration: the hooks compiler refuses `$` passed to an arrow.
+// The session root: where the session started, or the worktree EnterWorktree moved it into. A shell `cd` moves the cwd but not the root, and /clear resets the cwd to the root. The stream name, the crew figures and the promote targets are anchored here, the notes at notesRoot(). Falls back to the cwd when the host gives no root. Function declaration: the hooks compiler refuses `$` passed to an arrow.
 async function rootNow($: EngineInterface): Promise<string> {
   try {
     const root = await $.session.root()
@@ -152,10 +153,48 @@ async function rootNow($: EngineInterface): Promise<string> {
   return await $.session.cwd()
 }
 
+// The main checkout of a linked worktree: its `.git` is a FILE `gitdir: <main>/.git/worktrees/<name>`, absolute or relative, `/` or `\`. Anything else (a submodule's `<main>/.git/modules/<name>`, a repository not in a `.git` folder) is not one: null.
+export function mainCheckoutOf(root: string, dotGit: string): string | null {
+  const m = /^gitdir:\s*(.+?)\s*$/m.exec(dotGit)
+  if (!m) return null
+  const slash = (p: string) => p.replace(/\\/g, '/')
+  const dir = slash(m[1]!)
+  const gitdir = /^(\/|[A-Za-z]:\/)/.test(dir) ? dir : `${slash(root).replace(/\/+$/, '')}/${dir}`
+  const drive = /^[A-Za-z]:/.exec(gitdir)?.[0] ?? ''
+  const parts: string[] = []
+  for (const seg of gitdir.slice(drive.length).split('/')) {
+    if (seg === '..') parts.pop()
+    else if (seg !== '' && seg !== '.') parts.push(seg)
+  }
+  const main = /^(.*)\/\.git\/worktrees\/[^/]+$/.exec(`/${parts.join('/')}`)
+  return main ? `${drive}${main[1] || '/'}` : null
+}
+
+// Where the notes, the journal, the pending match, the lifecycle folders and the debug reports live: the project root, or the main checkout when the root is a linked
+// worktree (EnterWorktree moves the host's root into it) and that checkout holds its `.git` folder, so a session started there or in another worktree finds them.
+// The stream name and the crew figures keep the root itself.
+async function notesRoot($: EngineInterface): Promise<string> {
+  const root = await rootNow($)
+  const dotGit = `${root.replace(/\/+$/, '')}/.git`
+  try {
+    if ((await $.fs.stat(dotGit)).kind !== 'file') return root
+    const main = mainCheckoutOf(root, await $.fs.read(dotGit))
+    if (main !== null && (await $.fs.stat(`${main.replace(/\/+$/, '')}/.git`)).kind === 'dir') return main
+  } catch {
+    // no `.git`, unreadable, or no main checkout there: the root
+  }
+  return root
+}
+
+// A notes path as the user reads it: relative when the notes live under the session root, absolute when they do not (a linked worktree's are in the main checkout).
+async function shownNotes($: EngineInterface, root: string, paths: ReturnType<typeof streamPaths>): Promise<string> {
+  return root === (await rootNow($)) ? paths.rel : paths.notes
+}
+
 // Streams that have a notes file in the project root; a missing directory is no notes.
 async function listStreams($: EngineInterface): Promise<string[]> {
   try {
-    const root = await rootNow($)
+    const root = await notesRoot($)
     const entries = await $.fs.list(`${root.replace(/\/+$/, '')}/${NOTES_DIR}`)
     const flat = streamsFromNames(entries.filter(e => e.kind === 'file').map(e => e.name))
     // The per-stream layout: a folder counts only when it holds a notes.md (a stream folder with just work/ is no stream).
@@ -231,6 +270,7 @@ async function archivePrev($: EngineInterface, cwd: string, stream: string, prev
 async function runPromotes($: EngineInterface, root: string, stream: string, entries: readonly Entry[]): Promise<PromoteCounts> {
   const counts: PromoteCounts = { moved: [], failed: [], already: 0 }
   const seen = new Set<string>()
+  const project = await rootNow($)
   for (const entry of entries) {
     for (const item of promotesOf(entry.trailer)) {
       if ('error' in item) {
@@ -242,7 +282,7 @@ async function runPromotes($: EngineInterface, root: string, stream: string, ent
       seen.add(key)
       const fail = (why: string) => counts.failed.push({ what: item.src, why })
       try {
-        const bad = promoteCheck(root, item)
+        const bad = promoteCheck(root, item, project)
         if (bad !== null) {
           fail(bad)
           continue
@@ -336,7 +376,7 @@ async function buildNotes($: EngineInterface, cwd: string, stream: string, mode:
       try {
         await archivePrev($, cwd, stream, prev, nowMs, mode)
       } catch (err) {
-        return { kind: 'blocked', reason: `previous notes not archived (${String(err)}); ${paths.rel} left unchanged` }
+        return { kind: 'blocked', reason: `previous notes not archived (${String(err)}); ${await shownNotes($, cwd, paths)} left unchanged` }
       }
     }
     const seen = seenNotes.get(path)
@@ -344,7 +384,7 @@ async function buildNotes($: EngineInterface, cwd: string, stream: string, mode:
     await $.fs.write(path, result.state)
     if (!(await $.fs.exists(path))) return { kind: 'blocked', reason: `${path} not found after writing` }
     seenNotes.set(path, result.state)
-    const promote = promoted ? promoteLines(cwd, promoted) : null
+    const promote = promoted ? promoteLines(await rootNow($), promoted) : null
     const sweep = mode === 'on' ? await sweepWork($, paths, result.state, stream, promoted?.failed.map(f => f.what)) : undefined
     return { ...result, stint, ...(warn ? { warn } : {}), ...(promote ? { promote } : {}), ...(sweep ? { sweep } : {}) }
   } catch (err) {
@@ -396,8 +436,10 @@ async function armedPending($: EngineInterface): Promise<Armed> {
   if (fromModule === null) trace($, 'reload.detected', { storedSid: stored.sid, sid }, stored.stream)
   const age = (await $.clock.now()) - stored.createdAt
   if (age >= STALE_MS) return miss('stale', { ageMs: age })
+  // The session root, not the notes root: the worktrees of one repository share their notes root, and the store is shared by every session.
+  const own = stored.sessionRoot ?? stored.root
   const root = await rootNow($)
-  if (stored.root !== root) return miss('other-root', { storedRoot: stored.root, root })
+  if (own !== root) return miss('other-root', { storedRoot: own, root })
   trace($, 'pending.lookup', { hit: true, source: fromModule ? 'module' : 'store', storedSid: stored.sid, sid }, stored.stream)
   return { pending: stored }
 }
@@ -430,7 +472,7 @@ async function incident($: EngineInterface, why: string, root: string, stream: s
 async function traceCommand($: EngineInterface) {
   if (!debugOn()) return { text: 'pit: debug is off. Turn it on in /config (stint · Debug), then run /pit --trace.' }
   try {
-    const path = await writeReport($, await rootNow($), 'on demand')
+    const path = await writeReport($, await notesRoot($), 'on demand')
     return { text: `pit: trace saved to ${path}` }
   } catch (err) {
     return { text: `pit: the trace could not be saved: ${String(err)}` }
@@ -682,10 +724,11 @@ async function pit($: EngineInterface, args: string) {
 // `save` (/pit --save): the same fork, notes and archive, then stop: no pending, no /clear, no lap change, the context is untouched.
 async function runPit($: EngineInterface, argStream: string | undefined, auto?: AutoMark, save = false) {
   await ensureAuto($)
-  const cwd = await rootNow($)
+  const cwd = await notesRoot($)
   const mode = await modeOf($, cwd)
   const room = await headroom($)
-  trace($, 'pit.start', { cwd: await $.session.cwd(), root: cwd, headroom: room, ...(auto ? { auto: true } : {}), ...(save ? { save: true } : {}) }, current())
+  const sessionRoot = await rootNow($)
+  trace($, 'pit.start', { cwd: await $.session.cwd(), root: cwd, ...(sessionRoot !== cwd ? { sessionRoot } : {}), headroom: room, ...(auto ? { auto: true } : {}), ...(save ? { save: true } : {}) }, current())
   if (debugOn()) await traceFollow($, auto !== undefined, save)
   if (room && overWall(room.tokens, room.wall)) {
     const pct = Math.round((room.tokens / room.wall) * 100)
@@ -709,6 +752,7 @@ async function runPit($: EngineInterface, argStream: string | undefined, auto?: 
   hint = undefined
   const stream = current()
   const paths = streamPaths(cwd, stream, mode)
+  const saved = await shownNotes($, cwd, paths)
   // Nobody named this session (no argument, no title) and it still lands on the shared default: say so, the next unnamed session would share it.
   const shared = stream === DEFAULT_STREAM && boundArg === null && titleStream === null ? `\nno stream name: saved to the shared stream "${DEFAULT_STREAM}". Pass a name to keep this work apart: /pit <stream>` : ''
 
@@ -741,9 +785,9 @@ async function runPit($: EngineInterface, argStream: string | undefined, auto?: 
   trace($, 'notes.written', { path: paths.notes, chars: built.state.length }, stream)
   if (save) {
     await savedOnly($, stream, built)
-    return { text: `pit: saved ${paths.rel} (no clear)${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${built.warn ? `\n${built.warn}` : ''}${shared}` }
+    return { text: `pit: saved ${saved} (no clear)${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${built.warn ? `\n${built.warn}` : ''}${shared}` }
   }
-  pending = { text: built.state, createdAt: await $.clock.now(), root: cwd, stream, ...(debugOn() ? { sid: await sidNow($) } : {}), ...(auto ? { auto } : {}), ...(auto && built.warn ? { warn: built.warn } : {}) }
+  pending = { text: built.state, createdAt: await $.clock.now(), root: cwd, ...(sessionRoot !== cwd ? { sessionRoot } : {}), stream, ...(debugOn() ? { sid: await sidNow($) } : {}), ...(auto ? { auto } : {}), ...(auto && built.warn ? { warn: built.warn } : {}) }
   try {
     await persist($)
     trace($, 'pending.persisted', { ok: true }, stream)
@@ -777,25 +821,27 @@ async function runPit($: EngineInterface, argStream: string | undefined, auto?: 
       },
     )
   })
-  return { text: `pit: saved ${paths.rel}${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${!auto && built.warn ? `\n${built.warn}` : ''}${shared}` }
+  return { text: `pit: saved ${saved}${built.promote ? `\n${built.promote}` : ''}${built.sweep ? `\n${built.sweep}` : ''}${!auto && built.warn ? `\n${built.warn}` : ''}${shared}` }
 }
 
 async function rejoin($: EngineInterface, args: string) {
   const parsed = parseArgs(args, 'rejoin')
   if ('error' in parsed) return { text: `rejoin: ${parsed.error}` }
   outcome = undefined
-  const cwd = await rootNow($)
+  const cwd = await notesRoot($)
   const mode = await modeOf($, cwd)
   const streams = await listStreams($)
-  const list = streams.length ? ` Notes here: ${streams.join(', ')}.` : ''
+  // From a linked worktree the notes are the main checkout's: name it instead of "here".
+  const there = cwd === (await rootNow($)) ? null : cwd
+  const list = streams.length ? ` Notes ${there === null ? 'here' : `in ${there}`}: ${streams.join(', ')}.` : ''
 
   let stream = parsed.stream
   if (stream === undefined) {
     // No argument: the bound stream when it has notes, else the only notes file there is.
     if ((boundArg ?? titleStream) !== null && streams.includes(current())) stream = current()
     else if (streams.length === 1) stream = streams[0]
-    else if (streams.length > 1) return { text: `rejoin: several notes here, pick one with /rejoin <stream>: ${streams.join(', ')}` }
-    else return { text: `rejoin: no notes in ${NOTES_DIR}/ of this folder. Nothing loaded.` }
+    else if (streams.length > 1) return { text: `rejoin: several notes ${there === null ? 'here' : `in ${there}`}, pick one with /rejoin <stream>: ${streams.join(', ')}` }
+    else return { text: `rejoin: no notes in ${NOTES_DIR}/ of ${there ?? 'this folder'}. Nothing loaded.` }
   }
   const chosen = stream as string
   const refused = forbiddenStream(chosen, mode)
@@ -807,7 +853,7 @@ async function rejoin($: EngineInterface, args: string) {
   } catch (err) {
     return { text: `rejoin: cannot read the notes of stream "${chosen}": ${String(err)}` }
   }
-  if (notes === null) return { text: `rejoin: no notes for stream "${chosen}" in this folder. Nothing loaded.${list}` }
+  if (notes === null) return { text: `rejoin: no notes for stream "${chosen}" in ${there ?? 'this folder'}. Nothing loaded.${list}` }
 
   boundArg = chosen
   hint = undefined
@@ -842,7 +888,7 @@ async function noteTitle($: EngineInterface, title: string | undefined) {
 // Not copied when the old name already has notes (both stay, the user is told) or the new name already has a journal (the stream already exists).
 async function followRename($: EngineInterface, from: string, to: string) {
   try {
-    const root = await rootNow($)
+    const root = await notesRoot($)
     const mode = await modeOf($, root)
     // The journal moves within the layout in force, from whichever layout holds it; notes or a journal of the new name in either layout stop the copy.
     const own = journalPath(root, from, mode)
@@ -870,7 +916,7 @@ async function journalCkpt($: EngineInterface, answer: string): Promise<boolean>
   try {
     await ensureAuto($)
     const stream = current()
-    const root = await rootNow($)
+    const root = await notesRoot($)
     const mode = await modeOf($, root)
     const refused = forbiddenStream(stream, mode)
     const res = refused === null ? await captureCkpt($, root, stream, answer) : { ids: [] as string[], ok: false }
@@ -950,7 +996,7 @@ async function notePhase($: EngineInterface, answer: string) {
     const was = phase !== undefined
     dropPhase($, 'answer')
     // A `promote:` clause closes a unit like `phase:` does, with lifecycle on only.
-    const closes = checkpointOn() && (hasPhase(answer) || (hasPromote(answer) && (await modeOf($, await rootNow($))) === 'on'))
+    const closes = checkpointOn() && (hasPhase(answer) || (hasPromote(answer) && (await modeOf($, await notesRoot($))) === 'on'))
     if (!closes) {
       if (was) paint($)
       return
@@ -1056,7 +1102,7 @@ export function registerPit(on: On) {
     if (checkpointOn()) {
       try {
         claudeHasRule = claudeMdHasRule(blocks)
-        const root = await rootNow($)
+        const root = await notesRoot($)
         blocks = withRule(blocks, journalPath(root, current(), await modeOf($, root)))
       } catch {
         // no rule this time; the crew block still goes
@@ -1066,7 +1112,7 @@ export function registerPit(on: On) {
     // Lifecycle on (setting AND marker): the work-folder block, after the crew one. Off touches nothing.
     if (lifecycleSetting() === 'on') {
       try {
-        const root = await rootNow($)
+        const root = await notesRoot($)
         if ((await modeOf($, root)) === 'on') blocks = withLifecycle(blocks, lifecycleText(streamPaths(root, current(), 'on').work))
       } catch {
         // no lifecycle block this time
@@ -1192,7 +1238,7 @@ export function registerPit(on: On) {
     if ('miss' in found) {
       if (found.stream !== undefined) {
         // A pending existed and was not injected: say why, always.
-        await incident($, `pending skipped: ${found.miss}`, found.root ?? (await rootNow($)), found.stream, found.miss)
+        await incident($, `pending skipped: ${found.miss}`, found.root ?? (await notesRoot($)), found.stream, found.miss)
       } else if (lastPersist !== null && debugOn()) {
         // Debug: a pit persisted its notes and the lookup found nothing.
         await incident($, 'pending persisted but lookup found none', lastPersist.root, lastPersist.stream)
@@ -1206,7 +1252,7 @@ export function registerPit(on: On) {
     // Rail 3: the binding survives /clear; restore it when a mod reload lost it.
     if (boundArg === null) boundArg = armed.stream
     if (armed.auto) skipNextArm = true
-    inject($, armed.stream, armed.text, false, armed.auto ? { line: autoLine(armed.auto, streamPaths(armed.root, armed.stream, await modeOf($, armed.root)).rel), kind: armed.auto.kind === 'ceiling' ? 'ceiling' : 'idle', warn: armed.warn } : undefined)
+    inject($, armed.stream, armed.text, false, armed.auto ? { line: autoLine(armed.auto, await shownNotes($, armed.root, streamPaths(armed.root, armed.stream, await modeOf($, armed.root)))), kind: armed.auto.kind === 'ceiling' ? 'ceiling' : 'idle', warn: armed.warn } : undefined)
     $.ui.toast(`Fresh session started with the notes of stream "${armed.stream}"`)
     return next(e)
   }).catch(($, e, next) => {

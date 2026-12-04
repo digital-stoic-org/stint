@@ -19,6 +19,7 @@ import {
   cursorOf,
   idOf,
   takeEntries,
+  mainCheckoutOf,
   archiveStamp,
   ceilingPercent,
   ceilingSkip,
@@ -3295,4 +3296,209 @@ test('lifecycle on: a promote clause counts as a pit-hint signal like phase: (sa
   await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))
   expect(await boardNow($)).not.toContain(PHASE_HINT)
   expect(w.forkPrompts).toHaveLength(0)
+})
+
+// ---------- EnterWorktree: the session root is a linked worktree ----------
+// EnterWorktree moves the host's session root (originalCwd) into the worktree, so `$.session.root()` answers the worktree path.
+// A linked worktree is recognised by its `.git` FILE: `gitdir: <main>/.git/worktrees/<name>`. The notes belong to the main checkout.
+
+const MAIN = '/main'
+const WT = '/main/.claude/worktrees/wt'
+const inWorktree = (w: World, on: On) => {
+  statWorld(w, on)
+  w.root = WT
+  w.cwd = WT
+  w.files.set(`${WT}/.git`, `gitdir: ${MAIN}/.git/worktrees/wt\n`)
+  w.files.set(`${MAIN}/.git/HEAD`, 'ref: refs/heads/main\n')
+}
+
+test('worktree: /pit from a linked worktree writes the notes in the main checkout', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  // the line names the main checkout, not this folder
+  expect((await pit($)).text).toBe(`pit: saved ${MAIN}/.stint/proj-notes.md`)
+  expect(w.files.has(`${MAIN}/.stint/proj-notes.md`)).toBe(true)
+  expect(w.files.has(`${WT}/.stint/proj-notes.md`)).toBe(false)
+})
+
+test('worktree: /rejoin from a linked worktree finds the notes of the main checkout', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  w.files.set(`${MAIN}/.stint/proj-notes.md`, 'stream: proj\ngoal: g\n')
+  await fresh($)
+  expect((await rejoin($)).text).toBe('rejoin: loading stream "proj" as the first message.')
+  await w.clock.advance(5)
+  expect(w.submits).toHaveLength(1)
+})
+
+test('worktree: notes saved from a worktree are found by a new session started in the main checkout', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  await pit($, 'proj --save')
+  // the next session starts in the main checkout (the worktree is gone or elsewhere)
+  w.root = MAIN
+  w.cwd = MAIN
+  w.files.delete(`${WT}/.git`)
+  await fresh($)
+  expect((await rejoin($)).text).toBe('rejoin: loading stream "proj" as the first message.')
+})
+
+test('worktree: /pit then /clear in the same worktree session still re-injects the notes (the pending root matches)', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  await pit($)
+  await clear($)
+  await w.clock.advance(5)
+  expect(w.clears).toBe(1)
+  expect(w.submits).toHaveLength(1)
+})
+
+test('worktree: /pit in a worktree, then the session goes back to the main checkout before /clear: the miss names /rejoin, which loads the notes', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  await pit($)
+  // ExitWorktree between the pit and its /clear: another session root, as for any root change
+  w.root = MAIN
+  w.cwd = MAIN
+  await w.clock.advance(5)
+  await clear($)
+  expect(w.submits).toHaveLength(0)
+  expect(await bandNow($)).toContain('notes not loaded (other-root): /rejoin proj')
+  expect((await rejoin($, 'proj')).text).toBe('rejoin: loading stream "proj" as the first message.')
+})
+
+test('worktree: the pending of a session in one worktree is not injected by a /clear in a sibling worktree', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  await pit($, 'a-stream')
+  const persisted = w.store.get('stint:pending')
+  expect(persisted).toMatchObject({ stream: 'a-stream' })
+  // Session B, another process in worktree b of the same repository: its module holds nothing, the shared store holds A's entry.
+  const B = `${MAIN}/.claude/worktrees/b`
+  w.root = B
+  w.cwd = B
+  w.files.set(`${B}/.git`, `gitdir: ${MAIN}/.git/worktrees/b\n`)
+  await fresh($)
+  w.store.set('stint:pending', persisted)
+  await clear($)
+  expect(w.submits).toHaveLength(0)
+  expect(await bandNow($)).toContain('notes not loaded (other-root): /rejoin a-stream')
+})
+
+test('worktree: /rejoin lists the streams of the main checkout under its name', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  w.files.set(`${MAIN}/.stint/a-notes.md`, 'stream: a\ngoal: g\n')
+  w.files.set(`${MAIN}/.stint/b-notes.md`, 'stream: b\ngoal: g\n')
+  await fresh($)
+  expect((await rejoin($)).text).toBe(`rejoin: several notes in ${MAIN}, pick one with /rejoin <stream>: a, b`)
+  expect((await rejoin($, 'nope')).text).toBe(`rejoin: no notes for stream "nope" in ${MAIN}. Nothing loaded. Notes in ${MAIN}: a, b.`)
+})
+
+test('worktree: inverse, a gitdir whose main checkout holds no .git folder keeps its own .stint', async ($, on) => {
+  const w = world(on, OK())
+  statWorld(w, on)
+  w.files.set('/work/.git', 'gitdir: /store/proj/.git/worktrees/work\n')
+  await fresh($)
+  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect(w.files.has('/work/.stint/proj-notes.md')).toBe(true)
+})
+
+test('worktree: inverse, a plain checkout (.git a folder) keeps its own .stint', async ($, on) => {
+  const w = world(on, OK())
+  statWorld(w, on)
+  w.files.set('/work/.git/HEAD', 'ref: refs/heads/main\n')
+  await fresh($)
+  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect(w.files.has('/work/.stint/proj-notes.md')).toBe(true)
+})
+
+test('worktree: the session keeps its own name (the worktree folder), and /rejoin with no notes names the main checkout', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  const started = await fresh($)
+  expect(started).toMatchObject({ sessionTitle: 'wt-sess' })
+  expect((await rejoin($)).text).toBe(`rejoin: no notes in .stint/ of ${MAIN}. Nothing loaded.`)
+})
+
+test('worktree + lifecycle on: a promote from a sibling worktree moves the file into the worktree', { ...LIFE }, async ($, on) => {
+  const w = world(on, OK())
+  statWorld(w, on)
+  const calls = moveWorld(on, w)
+  const FEAT = '/work-feat'
+  w.root = FEAT
+  w.cwd = FEAT
+  w.files.set(`${FEAT}/.git`, `gitdir: ${CWD}/.git/worktrees/feat\n`)
+  w.files.set(`${CWD}/.git/HEAD`, 'ref: refs/heads/main\n')
+  w.files.set(MARKER, '')
+  w.files.set(`${FEAT}/wip/keep.md`, 'k')
+  w.files.set(PSRC, 'report')
+  await fresh($)
+  await title($, 'proj')
+  await answer($, PROMOTE(PSRC, `${FEAT}/wip/a.md`))
+  expect((await pit($)).text).toBe(`pit: saved ${NEW_NOTES}\npromoted 1: wip/a.md`)
+  expect(w.files.get(`${FEAT}/wip/a.md`)).toBe('report')
+  expect(calls).toContainEqual(['mv', '-nT', PSRC, `${FEAT}/wip/a.md`])
+})
+
+test('worktree: an auto-pit from a linked worktree names the notes of the main checkout in the fresh session', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  w.usage = CEIL
+  await fresh($)
+  await title($, 'proj')
+  await typed($)
+  await turnDone($)
+  await w.clock.advance(5)
+  await w.clock.advance(5)
+  expect(w.clears).toBe(1)
+  await clear($)
+  expect(w.submits).toHaveLength(1)
+  expect(w.submits[0]).toContain(` → notes ${MAIN}/.stint/proj-notes.md\n`)
+})
+
+test('worktree: a failed archive from a linked worktree names the notes of the main checkout', async ($, on) => {
+  const w = world(on, OK())
+  inWorktree(w, on)
+  await fresh($)
+  await pit($, 'proj --save')
+  w.failArchive = true
+  expect((await pit($)).text).toContain(`; ${MAIN}/.stint/proj-notes.md left unchanged`)
+})
+
+test('worktree: inverse, a submodule gitdir is not a linked worktree: its own .stint', async ($, on) => {
+  const w = world(on, OK())
+  statWorld(w, on)
+  w.files.set('/work/.git', 'gitdir: /main/.git/modules/sub\n')
+  await fresh($)
+  await pit($)
+  expect(w.files.has('/work/.stint/proj-notes.md')).toBe(true)
+  expect(w.files.has('/main/.stint/proj-notes.md')).toBe(false)
+})
+
+test('mainCheckoutOf: absolute and relative gitdir of a linked worktree give the main checkout; anything else is null', () => {
+  expect(mainCheckoutOf('/m/wt', 'gitdir: /m/.git/worktrees/wt\n')).toBe('/m')
+  expect(mainCheckoutOf('/m/.claude/worktrees/wt', 'gitdir: ../../../.git/worktrees/wt\n')).toBe('/m')
+  expect(mainCheckoutOf('/m/wt', 'gitdir: /m/.git/worktrees/wt/')).toBe('/m')
+  expect(mainCheckoutOf('/w', 'gitdir: /m/.git/modules/sub\n')).toBeNull()
+  expect(mainCheckoutOf('/w', 'not a gitdir file')).toBeNull()
+  expect(mainCheckoutOf('/w', '')).toBeNull()
+  // Windows: drive letters and backslashes
+  expect(mainCheckoutOf('C:\\m\\wt', 'gitdir: C:/m/.git/worktrees/wt\r\n')).toBe('C:/m')
+  expect(mainCheckoutOf('C:\\m\\.claude\\worktrees\\wt', 'gitdir: ..\\..\\..\\.git\\worktrees\\wt')).toBe('C:/m')
+  // a bare repository cloned into proj/.git has proj/ as main checkout; one not in a `.git` folder has none
+  expect(mainCheckoutOf('/p/main', 'gitdir: /p/.git/worktrees/main')).toBe('/p')
+  expect(mainCheckoutOf('/p/main', 'gitdir: /p/repo.git/worktrees/main')).toBeNull()
+})
+
+test('promoteCheck: in a linked worktree, the source is under the notes root and the target under the worktree', () => {
+  const ok = { src: '/m/.stint/s/work/a.md', dst: '/wt/src/a.md' }
+  expect(promoteCheck('/m', ok, '/wt')).toBeNull()
+  expect(promoteCheck('/m', { ...ok, dst: '/m/src/a.md' }, '/wt')).toBe('target outside the project root')
+  expect(promoteCheck('/m', { ...ok, dst: '/wt/.stint/a.md' }, '/wt')).toBe('target inside .stint/')
 })
