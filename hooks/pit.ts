@@ -3,7 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { pitDone, pitStart, refresh as refreshDash, setLap, thresholdsOf } from './dash.ts'
 import type { Entry } from './checkpoint.ts'
 import { RULE_TEXT, captureCkpt, checkpointOn, claudeMdHasRule, hasPhase, hasPromote, journalPath, journalRule, promotesOf, readJournal, trailersOf, unjournaled, withRule } from './checkpoint.ts'
-import { NOTES_DIR, forbiddenStream, lifecycleSetting, modeOf, otherMode, readNotes, streamDirNames, streamPaths } from './paths.ts'
+import { NOTES_DIR, forbiddenStream, modeOf, otherMode, readNotes, streamDirNames, streamPaths } from './paths.ts'
 import type { Mode } from './paths.ts'
 import { lifecycleText, promoteCheck, promoteLines, rewritePaths, sweepLine, sweepPlan, withLifecycle } from './lifecycle.ts'
 import type { PromoteCounts, SweepCounts } from './lifecycle.ts'
@@ -28,7 +28,7 @@ export * from './prompts.ts'
 // pit (stint): one mod, two commands.
 //   /pit [stream]      save notes (awaited fork) -> /clear (automatic) -> notes re-injected as the first message of the fresh context
 //   /rejoin [stream]   notes of a stream -> first message of this session
-// Notes live in <session root>/.stint/<stream>-notes.md (paths.ts holds the per-stream layout, behind the `lifecycle` opt-in). One $.model.fork designates every field; code parses, assembles and caps the file.
+// Notes live in <session root>/.stint/<stream>/notes.md (paths.ts holds the layouts; old flat `.stint/<stream>-notes.md` files are still read). One $.model.fork designates every field; code parses, assembles and caps the file.
 // Command names: `$.command.register` takes letters, digits, `_` and `-` only (CommandSpec.name), so no `stint:pit`: the commands are /pit and /rejoin.
 
 const STORE_KEY = 'stint:pending'
@@ -225,7 +225,7 @@ async function archivePrev($: EngineInterface, cwd: string, stream: string, prev
   throw new Error(`no free archive name for ${archiveName(stream, ms)}`)
 }
 
-// Lifecycle on: the `promote: <work path> -> <project path>` clauses of the entries this save takes in, run after the fork and before assemble (so the notes cite the new path).
+// the `promote: <work path> -> <project path>` clauses of the entries this save takes in, run after the fork and before assemble (so the notes cite the new path).
 // Code owns every check (lifecycle.ts promoteCheck for the paths, here the disk): the source a file, the target absent with an existing folder. A move is `mv -nT` read back with
 // exists on both ends; any failure leaves the file and is reported, never thrown. A clause whose source is gone and whose target exists was done by an earlier run: silent.
 async function runPromotes($: EngineInterface, root: string, stream: string, entries: readonly Entry[]): Promise<PromoteCounts> {
@@ -278,7 +278,7 @@ async function runPromotes($: EngineInterface, root: string, stream: string, ent
   return counts
 }
 
-// Lifecycle on, after the notes are written: the scratch files of this stream's work/ that the notes do not cite move to <stream>/archive/work/.
+// After the notes are written: the scratch files of this stream's work/ that the notes do not cite move to <stream>/archive/work/.
 // Only this stream's folder. A move is `mv -nT` (never overwrites) read back with exists; a failure leaves the file and is counted, never thrown. Returns the pit line part, or undefined.
 async function sweepWork($: EngineInterface, paths: ReturnType<typeof streamPaths>, notes: string, stream: string, keep: readonly string[] = []): Promise<string | undefined> {
   const counts: SweepCounts = { moved: 0, cited: 0, failed: 0 }
@@ -323,7 +323,7 @@ async function buildNotes($: EngineInterface, cwd: string, stream: string, mode:
     if (asked.kind === 'blocked') return asked
     const stint = stintOf(prev) + (save ? 0 : 1)
     const nowMs = await $.clock.now()
-    // Lifecycle on: promote first. A moved file's old path is rewritten to the new one in what assemble reads (the fork's lines, the entries, the previous notes); the archived copy of the previous notes stays as it was.
+    // Promote first. A moved file's old path is rewritten to the new one in what assemble reads (the fork's lines, the entries, the previous notes); the archived copy of the previous notes stays as it was.
     const promoted = mode === 'on' ? await runPromotes($, cwd, stream, taken.entries) : undefined
     const moved = promoted?.moved ?? []
     const mapFork = (fork: Keyed): Keyed => ({ scalars: Object.fromEntries(Object.entries(fork.scalars).map(([k, v]) => [k, rewritePaths(v, moved)])), lists: Object.fromEntries(Object.entries(fork.lists).map(([k, v]) => [k, v.map(l => rewritePaths(l, moved))])) })
@@ -949,8 +949,8 @@ async function notePhase($: EngineInterface, answer: string) {
     mainTurns++
     const was = phase !== undefined
     dropPhase($, 'answer')
-    // A `promote:` clause closes a unit like `phase:` does, with lifecycle on only.
-    const closes = checkpointOn() && (hasPhase(answer) || (hasPromote(answer) && (await modeOf($, await rootNow($))) === 'on'))
+    // A `promote:` clause closes a unit like `phase:` does.
+    const closes = checkpointOn() && (hasPhase(answer) || hasPromote(answer))
     if (!closes) {
       if (was) paint($)
       return
@@ -1063,14 +1063,12 @@ export function registerPit(on: On) {
       }
     }
     if (crewOn()) blocks = withCrew(blocks, await crewTextNow($))
-    // Lifecycle on (setting AND marker): the work-folder block, after the crew one. Off touches nothing.
-    if (lifecycleSetting() === 'on') {
-      try {
-        const root = await rootNow($)
-        if ((await modeOf($, root)) === 'on') blocks = withLifecycle(blocks, lifecycleText(streamPaths(root, current(), 'on').work))
-      } catch {
-        // no lifecycle block this time
-      }
+    // The work-folder block, after the crew one (always sent since 0.7.0, unless CLAUDE.md holds its heading).
+    try {
+      const root = await rootNow($)
+      blocks = withLifecycle(blocks, lifecycleText(streamPaths(root, current(), 'on').work))
+    } catch {
+      // no lifecycle block this time
     }
     return blocks === result.blocks ? result : { ...result, blocks }
   }).catch(($, e, next) => next(e))

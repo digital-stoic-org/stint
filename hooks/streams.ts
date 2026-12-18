@@ -14,7 +14,7 @@ export const WALL_CAP = 0.95
 // ---------- pure helpers ----------
 
 export const pad = (n: number) => String(n).padStart(2, '0')
-export const notesPath = (cwd: string, stream: string, mode: Mode = 'off') => streamPaths(cwd, stream, mode).notes
+export const notesPath = (cwd: string, stream: string, mode: Mode = 'on') => streamPaths(cwd, stream, mode).notes
 const NOTES_FILE_RE = /^(.+)-notes\.md$/
 
 // Stream names found in a `.stint` listing, sorted; anything that is not a valid `<stream>-notes.md` is ignored.

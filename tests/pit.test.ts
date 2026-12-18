@@ -48,7 +48,7 @@ import {
   streamsFromNames,
 } from '../hooks/pit.ts'
 import { CHECKPOINT_KEY, RULE_BLOCK, RULE_TEXT, journalRule, unionEntries } from '../hooks/checkpoint.ts'
-import { LIFECYCLE_KEY, forbiddenStream, otherMode, streamDirNames, streamPaths } from '../hooks/paths.ts'
+import { forbiddenStream, modeOf, otherMode, streamDirNames, streamPaths } from '../hooks/paths.ts'
 import { LIFECYCLE_BLOCK, SCRATCH_PREFIXES, WORK_MARKER, isChantier, lifecycleText, promoteCheck, promoteLines, rewritePaths, sweepLine, sweepPlan, withLifecycle } from '../hooks/lifecycle.ts'
 import { CREW_BLOCK, CREW_KEY, CREW_STORE, CREW_TEXT, addSample, crewText } from '../hooks/crew.ts'
 import { PHASE_FOLLOW_TURNS, PHASE_HINT, phaseHintText } from '../hooks/pit.ts'
@@ -92,9 +92,9 @@ test('resolveStream: explicit binding > title > main', () => {
   expect(resolveStream(null, 'title', 'work-a3f9')).toBe('title')
 })
 
-test('notesPath: <cwd>/.stint/<stream>-notes.md', () => {
-  expect(notesPath('/work', 'proj')).toBe('/work/.stint/proj-notes.md')
-  expect(notesPath('/work/', 'proj')).toBe('/work/.stint/proj-notes.md')
+test('notesPath: <cwd>/.stint/<stream>/notes.md', () => {
+  expect(notesPath('/work', 'proj')).toBe('/work/.stint/proj/notes.md')
+  expect(notesPath('/work/', 'proj')).toBe('/work/.stint/proj/notes.md')
 })
 
 test('streamsFromNames: only <stream>-notes.md files, sorted', () => {
@@ -368,7 +368,7 @@ type AsmE = { prev?: string | null; entries?: ReturnType<typeof ent>[]; cursorFr
 const asmE = (lines: string[], extra: AsmE = {}) => {
   const fork = parseForkBody(lines.length ? lines.join('\n') : 'status: building')
   if (!fork) throw new Error('unparseable')
-  const r = assemble({ stream: 'proj', saved: '2026-11-02T10:00:00.000Z', sid: 's2', prev: extra.prev ?? null, fork, agents: extra.agents, entries: extra.entries, cursorFrom: extra.cursorFrom, journal: '/work/.stint/proj-journal.md' })
+  const r = assemble({ stream: 'proj', saved: '2026-11-02T10:00:00.000Z', sid: 's2', prev: extra.prev ?? null, fork, agents: extra.agents, entries: extra.entries, cursorFrom: extra.cursorFrom, journal: '/work/.stint/proj/journal.md' })
   if (r.kind !== 'ok') throw new Error(r.reason)
   return r
 }
@@ -389,7 +389,7 @@ test('L5 routing: clauses copied verbatim with their id into ROUTE sections; rea
   expect(r.state).not.toContain('because x')
   expect(r.state).not.toContain('P1')
   expect(r.state).not.toContain('lot L4 closed')
-  expect(r.state).toContain('journal: /work/.stint/proj-journal.md\njournal_cursor: c02')
+  expect(r.state).toContain('journal: /work/.stint/proj/journal.md\njournal_cursor: c02')
   expect(r.cursor).toBe('c02')
 })
 
@@ -452,7 +452,7 @@ test('L5 dedupe: identical entries (a retried write) and a line already in the n
 // Previous notes near the cap: discarded c01-c02, learnings c03..c<n+2>, cursor on the last one.
 const nearCap = (n: number) =>
   [
-    'stream: proj', 'saved: 2026-11-01T10:00:00.000Z s1', 'status: building', 'previous_session: none', 'goal: ship v2', 'journal: /work/.stint/proj-journal.md', `journal_cursor: c${String(n + 2).padStart(2, '0')}`, '',
+    'stream: proj', 'saved: 2026-11-01T10:00:00.000Z s1', 'status: building', 'previous_session: none', 'goal: ship v2', 'journal: /work/.stint/proj/journal.md', `journal_cursor: c${String(n + 2).padStart(2, '0')}`, '',
     'discarded:', '- tried D1 — slow (c01)', '- tried D2 — slow (c02)',
     'learnings:', ...Array.from({ length: n }, (_, i) => `- L${i + 3} ${'y'.repeat(90)} (c${String(i + 3).padStart(2, '0')})`),
   ].join('\n')
@@ -512,7 +512,7 @@ test('L5 zero entries: the notes are the fork\'s lists, as before, with a c00 cu
 // ---------- flows against a stubbed engine ----------
 
 const CWD = '/work'
-const NOTES = '/work/.stint/proj-notes.md'
+const NOTES = '/work/.stint/proj/notes.md'
 const TOKENS = { tokens: 10_000, wall: 100_000 }
 
 type World = {
@@ -532,7 +532,7 @@ type World = {
   agentsDown: boolean
   refuseClear: boolean
   failWrites: boolean
-  // writes under .stint/archive/ fail
+  // writes under an archive/ folder of .stint/ fail
   failArchive: boolean
   // a second row in the config list (the host's idle compaction row), or 'throws'
   idleRow: { key: string; label: string; value: unknown } | 'throws' | null
@@ -593,7 +593,7 @@ function world(on: On, forkText: string | null, now = 1_000_000): World {
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
   })
   on('fs.write', (_$, e) => {
-    if (w.failWrites || (w.failArchive && e.path.includes('/.stint/archive/'))) return { deny: 'EACCES' }
+    if (w.failWrites || (w.failArchive && /\/\.stint\/([^/]+\/)?archive\//.test(e.path))) return { deny: 'EACCES' }
     w.files.set(e.path, e.text)
     return { value: undefined }
   })
@@ -659,7 +659,7 @@ test('pit: saves, runs /clear after the hook, re-injects the notes + rules once 
   const w = world(on, OK())
   await fresh($)
   const out = await pit($)
-  expect(out.text).toBe('pit: saved .stint/proj-notes.md')
+  expect(out.text).toBe('pit: saved .stint/proj/notes.md')
   const notes = w.files.get(NOTES) ?? ''
   expect(notes).toContain('stream: proj')
   expect(notes).toContain('goal: ship v2')
@@ -732,20 +732,20 @@ test('pit: the stream binds for the session and survives /clear; the next pit wi
   await w.clock.advance(5)
   await clear($)
   const again = await pit($, '')
-  expect(again.text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.has('/work/.stint/main-notes.md')).toBe(false)
+  expect(again.text).toBe('pit: saved .stint/proj/notes.md')
+  expect(w.files.has('/work/.stint/main/notes.md')).toBe(false)
 })
 
 test('pit: stream = title (slugified) without argument, the session\'s own name without title', async ($, on) => {
   const w = world(on, OK())
   await fresh($)
-  expect((await pit($, '')).text).toBe('pit: saved .stint/work-sess-notes.md')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/work-sess/notes.md')
   await title($, 'Ship the v2 plugin')
-  expect((await pit($, '')).text).toBe('pit: saved .stint/ship-the-v2-plugin-notes.md')
-  expect(w.files.has('/work/.stint/ship-the-v2-plugin-notes.md')).toBe(true)
+  expect((await pit($, '')).text).toBe('pit: saved .stint/ship-the-v2-plugin/notes.md')
+  expect(w.files.has('/work/.stint/ship-the-v2-plugin/notes.md')).toBe(true)
   // an explicit argument wins over the title
-  expect((await pit($, 'proj')).text).toBe('pit: saved .stint/proj-notes.md')
-  expect((await pit($, '')).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($, 'proj')).text).toBe('pit: saved .stint/proj/notes.md')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
 test('pit: previous notes of the stream are fed to the fork and merged', async ($, on) => {
@@ -823,7 +823,7 @@ test('pit: a fresh armed entry in the store (mod reloaded) is injected and re-bi
   w.store.set('stint:pending', { text: 'n', createdAt: 0, root: CWD, stream: 'proj' })
   await clear($)
   expect(w.submits).toEqual([`n\n\n${UNPACK_RULES}`])
-  expect((await pit($, '')).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
 test('pit: bad arguments are refused with the usage', async ($, on) => {
@@ -844,7 +844,7 @@ test('rejoin: a named stream becomes the first message (after the hook) and bind
   await w.clock.advance(5)
   expect(w.submits).toEqual([`stream: proj\ngoal: g\n\n${UNPACK_RULES}`.replace('g\n\n', 'g\n\n')])
   // bound: a pit without argument uses it
-  expect((await pit($, '')).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
 test('rejoin: no argument takes the only notes file, or says none', async ($, on) => {
@@ -859,8 +859,8 @@ test('rejoin: no argument takes the only notes file, or says none', async ($, on
 
 test('rejoin: no argument lists several notes files', async ($, on) => {
   const w2 = world(on, OK())
-  w2.files.set('/work/.stint/a-notes.md', 'x')
-  w2.files.set('/work/.stint/b-notes.md', 'y')
+  w2.files.set('/work/.stint/a/notes.md', 'x')
+  w2.files.set('/work/.stint/b/notes.md', 'y')
   await fresh($)
   expect((await rejoin($)).text).toBe('rejoin: several notes here, pick one with /rejoin <stream>: a, b')
   await w2.clock.advance(5)
@@ -869,7 +869,7 @@ test('rejoin: no argument lists several notes files', async ($, on) => {
 
 test('rejoin: an unknown stream says so and lists what exists; bad arguments are refused', async ($, on) => {
   const w = world(on, OK())
-  w.files.set('/work/.stint/a-notes.md', 'x')
+  w.files.set('/work/.stint/a/notes.md', 'x')
   await fresh($)
   expect((await rejoin($, 'nope')).text).toBe('rejoin: no notes for stream "nope" in this folder. Nothing loaded. Notes here: a.')
   expect((await rejoin($, 'a b')).text).toBe('rejoin: too many arguments. Usage: /rejoin [stream]')
@@ -929,7 +929,7 @@ test('debug off: no trace, no report, no timer, the pit is as before', async ($,
   expect(debugFiles(w)).toEqual([])
   expect(w.submits).toHaveLength(1)
   // the pending carries no session id while debug is off
-  expect((await pit($, '')).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/proj/notes.md')
   expect(w.store.get('stint:pending')).not.toHaveProperty('sid')
   // --trace says how to turn it on and writes nothing
   const out = await pit($, '--trace')
@@ -1138,7 +1138,7 @@ test('root: no root from the host falls back to the cwd', async ($, on) => {
   w.root = ''
   await fresh($)
   await pit($)
-  expect(w.files.has(`${SUB}/.stint/proj-notes.md`)).toBe(true)
+  expect(w.files.has(`${SUB}/.stint/proj/notes.md`)).toBe(true)
 })
 
 // ---------- auto-pit (idle trigger) ----------
@@ -1174,10 +1174,10 @@ test('autopitSkip: every guard names its reason; all clear = null; an unreadable
 
 test('autoLine and injectText: the auto variant carries the line and the wait rules, the manual text is unchanged', () => {
   const at = new Date(2026, 9, 29, 14, 5).getTime()
-  const line = autoLine({ kind: 'idle', at, idleMin: 50, tokens: 91_400 }, '.stint/proj-notes.md')
-  expect(line).toBe('⏸  auto-pitted at 14:05 · 50 min idle · 91k → notes .stint/proj-notes.md')
+  const line = autoLine({ kind: 'idle', at, idleMin: 50, tokens: 91_400 }, '.stint/proj/notes.md')
+  expect(line).toBe('⏸  auto-pitted at 14:05 · 50 min idle · 91k → notes .stint/proj/notes.md')
   // a mark stored before `kind` existed reads as idle
-  expect(autoLine({ at, idleMin: 50, tokens: 91_400 } as never, '.stint/proj-notes.md')).toBe(line)
+  expect(autoLine({ at, idleMin: 50, tokens: 91_400 } as never, '.stint/proj/notes.md')).toBe(line)
   expect(injectText('notes\n')).toBe(`notes\n\n${UNPACK_RULES}`)
   const auto = injectText('notes\n', line)
   expect(auto).toBe(`notes\n\n${autoUnpackRules(line)}`)
@@ -1198,10 +1198,10 @@ After my go, read the \`read_first\` files before acting.`)
 
 test('autoLine and autoUnpackRules: the ceiling variant, and the overwrite warning after the line', () => {
   const at = new Date(2026, 9, 29, 9, 7).getTime()
-  const line = autoLine({ kind: 'ceiling', at, tokens: 141_400 }, '.stint/proj-notes.md')
-  expect(line).toBe('⛔ auto-pitted (ceiling 80%) at 09:07 · 141k → notes .stint/proj-notes.md')
+  const line = autoLine({ kind: 'ceiling', at, tokens: 141_400 }, '.stint/proj/notes.md')
+  expect(line).toBe('⛔ auto-pitted (ceiling 80%) at 09:07 · 141k → notes .stint/proj/notes.md')
   // the wall can cap the ceiling under the nominal one: the line says the real one
-  expect(autoLine({ kind: 'ceiling', at, tokens: 150_400, pct: 75 }, '.stint/proj-notes.md')).toBe('⛔ auto-pitted (ceiling 75%) at 09:07 · 150k → notes .stint/proj-notes.md')
+  expect(autoLine({ kind: 'ceiling', at, tokens: 150_400, pct: 75 }, '.stint/proj/notes.md')).toBe('⛔ auto-pitted (ceiling 75%) at 09:07 · 150k → notes .stint/proj/notes.md')
   const rules = autoUnpackRules(line, 'ceiling')
   expect(rules).toContain(`exactly this, with nothing before it:\n${line}\nThen summarize`)
   expect(rules).toContain('saved and cleared automatically because the context was nearly full')
@@ -1209,7 +1209,7 @@ test('autoLine and autoUnpackRules: the ceiling variant, and the overwrite warni
   expect(rules).not.toContain('while I was away')
   expect(rules).toContain('Do nothing without my explicit go')
   const warn = overwriteWarning('proj')
-  expect(warn).toBe('⚠️ proj-notes.md was rewritten by another session; its content was merged into these notes and its previous version is in archive/')
+  expect(warn).toBe('⚠️ proj/notes.md was rewritten by another session; its content was merged into these notes and its previous version is in archive/')
   const withWarn = autoUnpackRules(line, 'ceiling', warn)
   expect(withWarn).toContain(`${line}\nThe line right after it is exactly this warning, nothing between them:\n${warn}\nThen summarize`)
   expect(autoUnpackRules('L', 'idle', warn)).toContain('while I was away')
@@ -1291,7 +1291,7 @@ test('auto-pit: 50 min idle with a big context saves, clears, and the fresh sess
   await w.clock.advance(5)
   expect(w.clears).toBe(1)
   await clear($)
-  const line = autoLine({ kind: 'idle', at: 1_000_000 + IDLE_MS, idleMin: 50, tokens: 90_000 }, '.stint/proj-notes.md')
+  const line = autoLine({ kind: 'idle', at: 1_000_000 + IDLE_MS, idleMin: 50, tokens: 90_000 }, '.stint/proj/notes.md')
   expect(w.submits).toEqual([`${notes.trimEnd()}\n\n${autoUnpackRules(line)}`])
   expect(w.store.get('stint:pending')).toBeUndefined()
 })
@@ -1431,7 +1431,7 @@ test('auto-pit: /clear and a new session reset the idle clock; the manual /pit i
   expect(w.forkPrompts).toHaveLength(0)
   w.mode = 'off'
   const out = await pit($)
-  expect(out.text).toBe('pit: saved .stint/proj-notes.md')
+  expect(out.text).toBe('pit: saved .stint/proj/notes.md')
   await w.clock.advance(5)
   expect(w.clears).toBe(1)
   await clear($)
@@ -1442,8 +1442,8 @@ test('auto-pit: /clear and a new session reset the idle clock; the manual /pit i
 
 // 80% of a 90k window: the ceiling is met, the idle trigger (80k) is not, so one trigger is tested at a time.
 const CEIL = { tokens: 72_000, wall: 90_000, window: 90_000 }
-const dirOf = (w: World) => `${w.root ?? CWD}/.stint/archive`
-const archived = (w: World) => [...w.files.keys()].filter(p => p.includes('/.stint/archive/')).sort()
+const dirOf = (w: World) => `${w.root ?? CWD}/.stint/proj/archive`
+const archived = (w: World) => [...w.files.keys()].filter(p => /\/\.stint\/([^/]+\/)?archive\//.test(p) && !p.includes('/archive/work/')).sort()
 
 async function ceilWorld($: Engine, on: On) {
   const w = world(on, OK())
@@ -1473,8 +1473,8 @@ test('ceiling: fires right after a turn at 80% and not under it; the fresh sessi
   await w.clock.advance(5)
   expect(w.clears).toBe(1)
   await clear($)
-  const line = autoLine({ kind: 'ceiling', at: 1_000_000, tokens: 72_000, pct: 80 }, '.stint/proj-notes.md')
-  expect(line).toMatch(/^⛔ auto-pitted \(ceiling 80%\) at \d\d:\d\d · 72k → notes \.stint\/proj-notes\.md$/)
+  const line = autoLine({ kind: 'ceiling', at: 1_000_000, tokens: 72_000, pct: 80 }, '.stint/proj/notes.md')
+  expect(line).toMatch(/^⛔ auto-pitted \(ceiling 80%\) at \d\d:\d\d · 72k → notes \.stint\/proj\/notes\.md$/)
   expect(w.submits).toEqual([`${notes.trimEnd()}\n\n${autoUnpackRules(line, 'ceiling')}`])
 })
 
@@ -1631,10 +1631,10 @@ test('archive: three writes leave two archive files with the previous contents; 
   const n1 = w.files.get(NOTES) ?? ''
   expect(archived(w)).toEqual([])
   await w.clock.advance(60_000)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
   const n2 = w.files.get(NOTES) ?? ''
   await w.clock.advance(60_000)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
   const n3 = w.files.get(NOTES) ?? ''
   expect(new Set([n1, n2, n3]).size).toBe(3)
   const first = `${dirOf(w)}/${archiveName('proj', 1_060_000)}`
@@ -1642,7 +1642,7 @@ test('archive: three writes leave two archive files with the previous contents; 
   expect(archived(w)).toEqual([first, second].sort())
   expect(w.files.get(first)).toBe(n1)
   expect(w.files.get(second)).toBe(n2)
-  expect(first).toMatch(/\/\.stint\/archive\/proj-notes-\d{8}-\d{4}\.md$/)
+  expect(first).toMatch(/\/\.stint\/proj\/archive\/proj-notes-\d{8}-\d{4}\.md$/)
 })
 
 test('archive: a same-minute collision adds -2, -3 and overwrites nothing', async ($, on) => {
@@ -1706,24 +1706,24 @@ test('overwrite warning: shown on a manual pit after another session rewrote the
   await w.clock.advance(60_000)
   w.files.set(NOTES, 'stream: proj\ngoal: written elsewhere\n')
   const out = await pit($)
-  expect(out.text).toBe(`pit: saved .stint/proj-notes.md\n${WARN}`)
+  expect(out.text).toBe(`pit: saved .stint/proj/notes.md\n${WARN}`)
   expect(w.forkPrompts.at(-1)).toContain('goal: written elsewhere')
   expect(w.files.get(`${dirOf(w)}/${archiveName('proj', 1_060_000)}`)).toBe('stream: proj\ngoal: written elsewhere\n')
   // the pit that follows is by the same session over its own file: no warning
   await w.clock.advance(60_000)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
 test('overwrite warning: no baseline, no warning; a read by rejoin is a baseline; /clear keeps it, a new session drops it', async ($, on) => {
   const w = world(on, OK())
   w.files.set(NOTES, 'stream: proj\ngoal: old\n')
   await fresh($)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
 
   // new session: file rewritten elsewhere, no baseline
   await fresh($)
   w.files.set(NOTES, 'stream: proj\ngoal: elsewhere 1\n')
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
 
   // rejoin reads the file: baseline
   await fresh($)
@@ -1731,18 +1731,18 @@ test('overwrite warning: no baseline, no warning; a read by rejoin is a baseline
   await rejoin($, 'proj')
   await w.clock.advance(5)
   w.files.set(NOTES, 'stream: proj\ngoal: elsewhere 3\n')
-  expect((await pit($)).text).toBe(`pit: saved .stint/proj-notes.md\n${WARN}`)
+  expect((await pit($)).text).toBe(`pit: saved .stint/proj/notes.md\n${WARN}`)
 
   // /clear keeps the baseline
   await w.clock.advance(5)
   await clear($)
   w.files.set(NOTES, 'stream: proj\ngoal: elsewhere 4\n')
-  expect((await pit($)).text).toBe(`pit: saved .stint/proj-notes.md\n${WARN}`)
+  expect((await pit($)).text).toBe(`pit: saved .stint/proj/notes.md\n${WARN}`)
 
   // startup drops it
   await fresh($)
   w.files.set(NOTES, 'stream: proj\ngoal: elsewhere 5\n')
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
 test('overwrite warning: an auto-pit carries it in the pending and the fresh session is told to show it right after the line', async ($, on) => {
@@ -1829,7 +1829,7 @@ test('/pit --save: notes written, no /clear, no pending, nothing injected, the c
   const w = world(on, OK())
   await fresh($)
   const out = await pit($, 'proj --save')
-  expect(out.text).toBe('pit: saved .stint/proj-notes.md (no clear)')
+  expect(out.text).toBe('pit: saved .stint/proj/notes.md (no clear)')
   expect(w.files.get(NOTES)).toContain('goal: ship v2')
   expect(w.forkPrompts).toHaveLength(1)
   // the board says so for a moment, then is free again
@@ -1845,12 +1845,12 @@ test('/pit --save: notes written, no /clear, no pending, nothing injected, the c
 test('/pit --save: binds the stream like /pit <stream>; without a stream it uses the bound one or the session\'s own name', async ($, on) => {
   const w = world(on, OK())
   await fresh($)
-  expect((await pit($, '--save')).text).toBe('pit: saved .stint/work-sess-notes.md (no clear)')
+  expect((await pit($, '--save')).text).toBe('pit: saved .stint/work-sess/notes.md (no clear)')
   await pit($, 'proj --save')
   // bound for the session, saves and pits alike
-  expect((await pit($, '--save')).text).toBe('pit: saved .stint/proj-notes.md (no clear)')
-  expect((await pit($, '')).text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.has('/work/.stint/work-sess-notes.md')).toBe(true)
+  expect((await pit($, '--save')).text).toBe('pit: saved .stint/proj/notes.md (no clear)')
+  expect((await pit($, '')).text).toBe('pit: saved .stint/proj/notes.md')
+  expect(w.files.has('/work/.stint/work-sess/notes.md')).toBe(true)
 })
 
 test('/pit --save: the stint number of the notes stays; the next real pit hands over to the next one', async ($, on) => {
@@ -1872,16 +1872,16 @@ test('/pit --save: archives the previous notes like a pit, and warns when anothe
   await pit($, 'proj --save')
   const first = w.files.get(NOTES) ?? ''
   const second = await pit($, 'proj --save')
-  expect(second.text).toBe('pit: saved .stint/proj-notes.md (no clear)')
-  const archived = [...w.files.keys()].filter(k => k.startsWith('/work/.stint/archive/proj-notes-'))
+  expect(second.text).toBe('pit: saved .stint/proj/notes.md (no clear)')
+  const archived = [...w.files.keys()].filter(k => k.startsWith('/work/.stint/proj/archive/proj-notes-'))
   expect(archived).toHaveLength(1)
   expect(w.files.get(archived[0] as string)).toBe(first)
   // another session rewrites the live file: this session's baseline no longer matches
   w.files.set(NOTES, 'stream: proj\nsaved: elsewhere\n')
   const third = await pit($, 'proj --save')
-  expect(third.text).toContain('pit: saved .stint/proj-notes.md (no clear)\n⚠️ proj-notes.md was rewritten by another session')
+  expect(third.text).toContain('pit: saved .stint/proj/notes.md (no clear)\n⚠️ proj/notes.md was rewritten by another session')
   // the save updated the baseline: the next one is quiet
-  expect((await pit($, 'proj --save')).text).toBe('pit: saved .stint/proj-notes.md (no clear)')
+  expect((await pit($, 'proj --save')).text).toBe('pit: saved .stint/proj/notes.md (no clear)')
 })
 
 test('/pit --save: refused at 95% of the wall like a pit; a blocked fork reports a failed save and keeps the session', async ($, on) => {
@@ -1912,7 +1912,7 @@ test('/pit --save: a second save, or a pit, while one runs is refused: one write
   const manual = await pit($, 'proj')
   expect(manual.text).toContain('a pit is already running')
   release()
-  expect((await first).text).toBe('pit: saved .stint/proj-notes.md (no clear)')
+  expect((await first).text).toBe('pit: saved .stint/proj/notes.md (no clear)')
   expect(w.forkPrompts).toHaveLength(1)
   expect([...w.files.keys()].filter(k => k.includes('/archive/'))).toHaveLength(0)
 })
@@ -1953,7 +1953,7 @@ test('/pit --save and auto-pit: an auto-pit that fires during a save skips, and 
 
 const TRAIL1 = '<!-- ckpt decision: keep A · reasoning: B follows -->'
 const TRAIL2 = '<!-- ckpt open: which stream? -->'
-const JOURNAL = `${CWD}/.stint/proj-journal.md`
+const JOURNAL = `${CWD}/.stint/proj/journal.md`
 // The world has no fs.stat: the journal write needs the size of the file it reads.
 function withStat(w: World, on: On) {
   on('fs.stat', (_$, e) => {
@@ -2004,7 +2004,7 @@ test('checkpoint: before any title the stream is the session\'s own name', async
   withStat(w, on)
   await fresh($)
   await answer($, TRAIL1)
-  expect(w.files.has(`${CWD}/.stint/work-sess-journal.md`)).toBe(true)
+  expect(w.files.has(`${CWD}/.stint/work-sess/journal.md`)).toBe(true)
 })
 
 test('checkpoint: an existing journal keeps its entries and the ids continue', async ($, on) => {
@@ -2047,7 +2047,7 @@ test('prompt.context: a stintCheckpoint block with the rule and the journal rule
   await fresh($)
   await title($, 'proj')
   const r = await ctx($, 'Be brief.')
-  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
   const block = r.blocks[3]!.text
   expect(block).toContain(RULE_TEXT)
   expect(block).toContain(journalRule(JOURNAL))
@@ -2058,7 +2058,7 @@ test('prompt.context: no claudeMd block counts as no rule, the block is added', 
   baseContext(on)
   await fresh($)
   const r = await ctx($)
-  expect(r.blocks.map(b => b.name)).toEqual(['userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
 })
 
 test('prompt.context: skipped when the claudeMd text already holds the trailer opener', async ($, on) => {
@@ -2066,7 +2066,7 @@ test('prompt.context: skipped when the claudeMd text already holds the trailer o
   baseContext(on)
   await fresh($)
   const r = await ctx($, 'rules ... end with one comment starting `<!-- ckpt` ...')
-  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', CREW_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', CREW_BLOCK, LIFECYCLE_BLOCK])
 })
 
 test('prompt.context: the opener inside another block than claudeMd does not count, and the block is never added twice', async ($, on) => {
@@ -2074,7 +2074,7 @@ test('prompt.context: the opener inside another block than claudeMd does not cou
   baseContext(on)
   await fresh($)
   const r = await $.prompt.context({ blocks: [{ name: 'claudeMd', text: 'x' }, { name: 'attachedProject', text: '<!-- ckpt' }, { name: RULE_BLOCK, text: 'already' }] } as never)
-  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'attachedProject', RULE_BLOCK, CREW_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'attachedProject', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
   expect(r.blocks[2]!.text).toBe('already')
   const r2 = await ctx($, 'x')
   expect(r2.blocks.filter(b => b.name === RULE_BLOCK)).toHaveLength(1)
@@ -2158,10 +2158,10 @@ test('checkpoint off: prompt.context adds no stintCheckpoint block; the crew blo
   await fresh($)
   await setCheckpointRow($, 'off')
   const r = await ctx($, 'Be brief.')
-  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', CREW_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', CREW_BLOCK, LIFECYCLE_BLOCK])
   await setCheckpointRow($, 'on')
   const r2 = await ctx($, 'Be brief.')
-  expect(r2.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK])
+  expect(r2.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
 })
 
 test('checkpoint off: the notes of a stream journaled earlier get no rule after them', async ($, on) => {
@@ -2327,7 +2327,7 @@ test('default stream: an untitled session takes its own name as session title; a
   expect(await fresh($)).toMatchObject({ sessionTitle: 'work-sess' })
   const titled = await $.classic.SessionStart({ source: 'resume', session_title: 'Ship v2' })
   expect(titled).not.toHaveProperty('sessionTitle')
-  expect((await pit($, '--save')).text).toBe('pit: saved .stint/ship-v2-notes.md (no clear)')
+  expect((await pit($, '--save')).text).toBe('pit: saved .stint/ship-v2/notes.md (no clear)')
 })
 
 test('default stream: kept across /clear, so the journal, the pit and the re-injection stay on one stream', async ($, on) => {
@@ -2340,7 +2340,7 @@ test('default stream: kept across /clear, so the journal, the pit and the re-inj
   await clear($)
   expect(w.submits[0]).toContain('stream: work-sess')
   await answer($, TRAIL2)
-  const j = w.files.get(`${CWD}/.stint/work-sess-journal.md`) ?? ''
+  const j = w.files.get(`${CWD}/.stint/work-sess/journal.md`) ?? ''
   expect(j).toContain('### c01 ')
   expect(j).toContain('### c02 ')
 })
@@ -2381,11 +2381,11 @@ test('default stream: a second /rename, or a rename of an explicitly bound sessi
   await title($, 'proj')
   await answer($, TRAIL1)
   await title($, 'other')
-  expect(w.files.has(`${CWD}/.stint/other-journal.md`)).toBe(false)
+  expect(w.files.has(`${CWD}/.stint/other/journal.md`)).toBe(false)
   await pit($, 'bound --save')
   await answer($, TRAIL2)
   await title($, 'third')
-  expect(w.files.has(`${CWD}/.stint/third-journal.md`)).toBe(false)
+  expect(w.files.has(`${CWD}/.stint/third/journal.md`)).toBe(false)
 })
 
 // ---------- phase hint (0.4.0) ----------
@@ -2574,7 +2574,7 @@ test('crew: on by default, one stintCrew block with the fixed text, after the ch
   const r = await ctx($, 'Be brief.')
   const crew = r.blocks.filter(b => b.name === CREW_BLOCK)
   expect(crew).toEqual([{ name: CREW_BLOCK, text: CREW_TEXT }])
-  expect(r.blocks.at(-1)?.name).toBe(CREW_BLOCK)
+  expect(r.blocks.map(b => b.name).slice(-2)).toEqual([CREW_BLOCK, LIFECYCLE_BLOCK])
 })
 
 test('crew: skipped when the claudeMd input holds the heading; the heading in another block, or the injected block itself, does not count; never twice', async ($, on) => {
@@ -2582,9 +2582,9 @@ test('crew: skipped when the claudeMd input holds the heading; the heading in an
   baseContext(on)
   await fresh($)
   const own = await ctx($, `my rules\n## Crew (stint)\n- my own wording`)
-  expect(own.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK])
+  expect(own.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, LIFECYCLE_BLOCK])
   const other = await $.prompt.context({ blocks: [{ name: 'claudeMd', text: 'x' }, { name: 'attachedProject', text: '## Crew (stint)' }] } as never)
-  expect(other.blocks.map(b => b.name)).toEqual(['claudeMd', 'attachedProject', RULE_BLOCK, CREW_BLOCK])
+  expect(other.blocks.map(b => b.name)).toEqual(['claudeMd', 'attachedProject', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
   const again = await $.prompt.context({ blocks: [{ name: 'claudeMd', text: 'x' }, { name: CREW_BLOCK, text: 'already' }] } as never)
   expect(again.blocks.filter(b => b.name === CREW_BLOCK)).toEqual([{ name: CREW_BLOCK, text: 'already' }])
 })
@@ -2596,13 +2596,13 @@ test('crew off: no crew block, the checkpoint rule still goes; on again it is ba
   await fresh($)
   await setCrewRow($, 'off')
   const r = await ctx($, 'Be brief.')
-  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, LIFECYCLE_BLOCK])
   await setCrewRow($, 'on')
   const r2 = await ctx($, 'Be brief.')
-  expect(r2.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK])
+  expect(r2.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', RULE_BLOCK, CREW_BLOCK, LIFECYCLE_BLOCK])
 })
 
-test('crew off and checkpoint off: the engine\'s answer passes through untouched', async ($, on) => {
+test('crew off and checkpoint off: only the work-folder block is added to the engine\'s answer', async ($, on) => {
   world(on, OK())
   baseContext(on)
   crewRow(on)
@@ -2611,7 +2611,8 @@ test('crew off and checkpoint off: the engine\'s answer passes through untouched
   await setCrewRow($, 'off')
   await setCheckpointRow($, 'off')
   const r = await ctx($, 'Be brief.')
-  expect(r.blocks).toEqual([{ name: 'claudeMd', text: 'Be brief.' }, { name: 'userEmail', text: 'a@b.c' }, { name: 'currentDate', text: '2026-11-01' }])
+  expect(r.blocks.map(b => b.name)).toEqual(['claudeMd', 'userEmail', 'currentDate', LIFECYCLE_BLOCK])
+  expect(r.blocks.slice(0, 3)).toEqual([{ name: 'claudeMd', text: 'Be brief.' }, { name: 'userEmail', text: 'a@b.c' }, { name: 'currentDate', text: '2026-11-01' }])
 })
 
 test('crew: the option read at load counts (crew: off in the plugin options)', { options: { crew: 'off' } }, async ($, on) => {
@@ -2749,32 +2750,38 @@ test('crew section: the cap cuts crew lines before un-id\'d decisions', () => {
   if (left('decisions') < 50) expect(left('crew')).toBe(0)
 })
 
-// ---------- lifecycle: per-stream layout behind the opt-in (L1 + L2) ----------
+// ---------- per-stream layout: the only one written since 0.7.0; old flat files still read (L1 + L2) ----------
 
-const LIFE = { options: { lifecycle: 'on' } }
+// The 0.6 opt-in, left over: an option value and the marker file. Both are ignored.
+const LEFTOVER = { options: { lifecycle: 'off' } }
+const MARKER = `${CWD}/.stint/lifecycle`
 // After the dates the seeded notes carry.
 const LATER = Date.parse('2026-11-01T00:00:00.000Z')
-const MARKER = `${CWD}/.stint/lifecycle`
-const NEW_NOTES = `${CWD}/.stint/proj/notes.md`
-const NEW_JOURNAL = `${CWD}/.stint/proj/journal.md`
+const NEW_NOTES = NOTES
+const NEW_JOURNAL = JOURNAL
+const FLAT_NOTES = `${CWD}/.stint/proj-notes.md`
+const FLAT_JOURNAL = `${CWD}/.stint/proj-journal.md`
 const OLD_NOTES_TEXT = (saved: string, stint: number) => `stream: proj\nsaved: ${saved} s0\nstatus: building\nprevious_session: none\ngoal: g\nstint: ${stint}\n\nread_first:\ndeliverable: /w/x.md\n`
-const setLifecycleRow = ($: Engine, value: string) =>
-  $.config.set({ key: LIFECYCLE_KEY, value, previous: 'off', provider: { plugin: 'stint', tier: 'plugin' }, origin: { kind: 'composer' } } as never)
-const lifecycleRow = (on: On) => on('config.set', { key: LIFECYCLE_KEY }, (_$, e) => ({ value: e.value }))
 
-test('streamPaths: off is the flat layout, on is the per-stream one, trailing slashes absorbed', () => {
+test('streamPaths: off is the flat layout (read only), on is the per-stream one, trailing slashes absorbed', () => {
   expect(streamPaths('/work', 'proj', 'off')).toEqual({ dir: '/work/.stint', notes: '/work/.stint/proj-notes.md', journal: '/work/.stint/proj-journal.md', archive: '/work/.stint/archive', work: '/work/.stint/proj/work', rel: '.stint/proj-notes.md', name: 'proj-notes.md' })
   expect(streamPaths('/work/', 'proj', 'on')).toEqual({ dir: '/work/.stint/proj', notes: '/work/.stint/proj/notes.md', journal: '/work/.stint/proj/journal.md', archive: '/work/.stint/proj/archive', work: '/work/.stint/proj/work', rel: '.stint/proj/notes.md', name: 'proj/notes.md' })
   expect(otherMode('on')).toBe('off')
   expect(otherMode('off')).toBe('on')
-  expect(overwriteWarning('proj')).toBe('⚠️ proj-notes.md was rewritten by another session; its content was merged into these notes and its previous version is in archive/')
-  expect(overwriteWarning('proj', 'on')).toContain('⚠️ proj/notes.md was rewritten')
+  expect(overwriteWarning('proj')).toBe('⚠️ proj/notes.md was rewritten by another session; its content was merged into these notes and its previous version is in archive/')
+  expect(overwriteWarning('proj', 'off')).toContain('⚠️ proj-notes.md was rewritten')
 })
 
-test('forbidden names: archive and work are refused under on only', () => {
-  expect(forbiddenStream('archive', 'on')).toContain('"archive" is reserved')
+test('modeOf: always the per-stream layout, marker file or not', async ($, on) => {
+  const w = world(on, OK())
+  expect(await modeOf($ as never, CWD)).toBe('on')
+  w.files.set(MARKER, '')
+  expect(await modeOf($ as never, CWD)).toBe('on')
+})
+
+test('forbidden names: archive and work are refused by the per-stream layout', () => {
+  expect(forbiddenStream('archive', 'on')).toBe('"archive" is reserved by the per-stream layout: pick another stream name (/rename)')
   expect(forbiddenStream('work', 'on')).toContain('"work" is reserved')
-  expect(forbiddenStream('archive', 'off')).toBeNull()
   expect(forbiddenStream('proj', 'on')).toBeNull()
   expect(streamDirNames(['b', 'archive', 'a', 'work', 'bad name'], n => /^[a-z]+$/.test(n))).toEqual(['a', 'b'])
 })
@@ -2788,137 +2795,99 @@ test('unionEntries: one entry per id, ascending, the first text wins an id held 
   expect(takeEntries(OLD_NOTES_TEXT('2026-10-21T10:00:00.000Z', 1) + 'journal_cursor: c01\n', u).entries.map(e => e.id)).toEqual(['c02', 'c03'])
 })
 
-test('lifecycle off (the default): marker or not, the flat layout, texts as before', async ($, on) => {
+test('a leftover lifecycle option (off) and marker file are ignored: the per-stream layout, the marker untouched', { ...LEFTOVER }, async ($, on) => {
   const w = world(on, OK())
   w.files.set(MARKER, '')
   await fresh($)
-  const out = await pit($)
-  expect(out.text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.has(NOTES)).toBe(true)
-  expect(w.files.has(NEW_NOTES)).toBe(false)
+  expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
+  expect(w.files.has(NEW_NOTES)).toBe(true)
+  expect(w.files.has(FLAT_NOTES)).toBe(false)
+  expect(w.files.get(MARKER)).toBe('')
 })
 
-test('lifecycle on without the marker file: still the flat layout', async ($, on) => {
+test('per-stream layout: notes, archive and the path in the pit line follow it, with no option and no marker', async ($, on) => {
   const w = world(on, OK())
-  await fresh($)
-  const out = await pit($)
-  expect(out.text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.has(NOTES)).toBe(true)
-  expect([...w.files.keys()].some(p => p.startsWith(`${CWD}/.stint/proj/`))).toBe(false)
-})
-
-test('lifecycle on with the marker: notes, archive and the path in the pit line follow the per-stream layout', { ...LIFE }, async ($, on) => {
-  const w = world(on, OK())
-  w.files.set(MARKER, '')
   await fresh($)
   const out = await pit($)
   expect(out.text).toBe('pit: saved .stint/proj/notes.md')
   expect(w.files.get(NEW_NOTES)).toContain('stream: proj')
-  expect(w.files.has(NOTES)).toBe(false)
+  expect(w.files.has(FLAT_NOTES)).toBe(false)
   await w.clock.advance(60_000)
   await pit($)
   const archives = [...w.files.keys()].filter(p => p.startsWith(`${CWD}/.stint/proj/archive/`))
   expect(archives).toHaveLength(1)
   expect(archives[0]).toMatch(/\/proj-notes-\d{8}-\d{4}\.md$/)
-  expect(archived(w)).toEqual([])
+  expect(w.files.has(`${CWD}/.stint/archive`)).toBe(false)
   expect(w.files.get(NEW_NOTES)).toContain('stint: 3')
 })
 
-test('lifecycle on: the journal is written under the stream folder and the rule names that path', { ...LIFE }, async ($, on) => {
+test('per-stream layout: the journal is written under the stream folder and the rule names that path', async ($, on) => {
   const w = world(on, OK())
   withStat(w, on)
   baseContext(on)
-  w.files.set(MARKER, '')
   await fresh($)
   await title($, 'proj')
   await answer($, TRAIL1)
   expect(w.files.get(NEW_JOURNAL)).toMatch(/^### c01 /)
-  expect(w.files.has(JOURNAL)).toBe(false)
+  expect(w.files.has(FLAT_JOURNAL)).toBe(false)
   const r = await ctx($, 'Be brief.')
   expect(r.blocks.find(b => b.name === RULE_BLOCK)!.text).toContain(journalRule(NEW_JOURNAL))
 })
 
-test('cNN continuity: the next id is the highest of both layouts, in both modes', { ...LIFE }, async ($, on) => {
+test('cNN continuity: the next id follows the highest of an old flat journal, which is never rewritten', async ($, on) => {
   const w = world(on, OK())
   withStat(w, on)
-  lifecycleRow(on)
-  w.files.set(MARKER, '')
-  w.files.set(JOURNAL, jEntry(7, 'open: old'))
+  w.files.set(FLAT_JOURNAL, jEntry(7, 'open: old'))
+  const oldText = w.files.get(FLAT_JOURNAL)
   await fresh($)
   await title($, 'proj')
   await answer($, TRAIL1)
   expect(w.files.get(NEW_JOURNAL)).toMatch(/^### c08 /)
-  await setLifecycleRow($, 'off')
   await answer($, TRAIL2)
-  expect(w.files.get(JOURNAL)).toContain('### c09 ')
-  await setLifecycleRow($, 'on')
-  await answer($, TRAIL1)
-  expect(w.files.get(NEW_JOURNAL)).toContain('### c10 ')
-  // nothing is lost, nothing is rewritten: the old journal holds c07 and c09, the new one c08 and c10
-  expect([...(w.files.get(JOURNAL) ?? '').matchAll(/^### (c\d+) /gm)].map(m => m[1])).toEqual(['c07', 'c09'])
-  expect([...(w.files.get(NEW_JOURNAL) ?? '').matchAll(/^### (c\d+) /gm)].map(m => m[1])).toEqual(['c08', 'c10'])
+  expect([...(w.files.get(NEW_JOURNAL) ?? '').matchAll(/^### (c\d+) /gm)].map(m => m[1])).toEqual(['c08', 'c09'])
+  expect(w.files.get(FLAT_JOURNAL)).toBe(oldText)
 })
 
-const journalUnion = async ($: Engine, w: World, notesPath: string, journalLine: string) => {
-  w.files.set(JOURNAL, jEntry(1, 'open: a') + jEntry(2, 'open: b') + jEntry(3, 'open: c'))
+const journalUnion = async ($: Engine, w: World, seedNotes: string) => {
+  w.files.set(FLAT_JOURNAL, jEntry(1, 'open: a') + jEntry(2, 'open: b') + jEntry(3, 'open: c'))
   w.files.set(NEW_JOURNAL, jEntry(4, 'open: d') + jEntry(5, 'open: e'))
-  w.files.set(notesPath, OLD_NOTES_TEXT('2026-10-21T10:00:00.000Z', 1).replace('goal: g', 'goal: g\njournal_cursor: c02'))
+  w.files.set(seedNotes, OLD_NOTES_TEXT('2026-10-21T10:00:00.000Z', 1).replace('goal: g', 'goal: g\njournal_cursor: c02'))
   await fresh($)
   await pit($)
   const prompt = w.forkPrompts[0] ?? ''
   for (const id of ['c03', 'c04', 'c05']) expect(prompt).toContain(id)
   expect(prompt).not.toContain('open: b')
-  expect(w.files.get(notesPath)).toContain('journal_cursor: c05')
-  expect(w.files.get(notesPath)).toContain(journalLine)
+  expect(w.files.get(NEW_NOTES)).toContain('journal_cursor: c05')
+  expect(w.files.get(NEW_NOTES)).toContain(`journal: ${NEW_JOURNAL}`)
 }
 
-test('journal read, on: the union of both layouts, so no entry after the cursor is skipped', { ...LIFE }, async ($, on) => {
+test('journal read: the union of both layouts, so no entry after the cursor is skipped', async ($, on) => {
   const w = world(on, OK(), LATER)
-  w.files.set(MARKER, '')
-  await journalUnion($, w, NEW_NOTES, `journal: ${NEW_JOURNAL}`)
+  await journalUnion($, w, NEW_NOTES)
 })
 
-test('journal read, off: the same union, so a switch back never skips an entry', async ($, on) => {
+test('old flat notes: read as the previous notes, the new ones go to the per-stream path, the flat file is never rewritten', async ($, on) => {
   const w = world(on, OK(), LATER)
-  await journalUnion($, w, NOTES, `journal: ${JOURNAL}`)
+  await journalUnion($, w, FLAT_NOTES)
+  expect(w.files.get(FLAT_NOTES)).toContain('stint: 1')
+  expect(w.files.get(FLAT_NOTES)).toContain('journal_cursor: c02')
 })
 
-test('notes read: the newest saved: across both layouts, in both modes; the other layout is never rewritten', { ...LIFE }, async ($, on) => {
+test('notes read: the newest saved: across both layouts; the flat file is never rewritten', async ($, on) => {
   const w = world(on, OK(), LATER)
-  lifecycleRow(on)
-  w.files.set(MARKER, '')
-  w.files.set(NOTES, OLD_NOTES_TEXT('2026-10-25T10:00:00.000Z', 5))
+  w.files.set(FLAT_NOTES, OLD_NOTES_TEXT('2026-10-25T10:00:00.000Z', 5))
   w.files.set(NEW_NOTES, OLD_NOTES_TEXT('2026-10-20T10:00:00.000Z', 2))
-  const oldText = w.files.get(NOTES)
+  const oldText = w.files.get(FLAT_NOTES)
   await fresh($)
-  // on: the flat file is newer, so it is the previous notes (stint 5 -> 6), written to the per-stream path
+  // the flat file is newer, so it is the previous notes (stint 5 -> 6), written to the per-stream path
   await pit($)
   expect(w.files.get(NEW_NOTES)).toContain('stint: 6')
-  expect(w.files.get(NOTES)).toBe(oldText)
-  // off: now the per-stream file is the newest; the flat file is written from it (6 -> 7)
-  await setLifecycleRow($, 'off')
+  expect(w.files.get(FLAT_NOTES)).toBe(oldText)
+  // now the per-stream file is the newest (6 -> 7)
   await w.clock.advance(60_000)
   await pit($)
-  expect(w.files.get(NOTES)).toContain('stint: 7')
-})
-
-test('toggle on -> off -> on: the notes follow the newest save, nothing is lost', { ...LIFE }, async ($, on) => {
-  const w = world(on, OK())
-  lifecycleRow(on)
-  w.files.set(MARKER, '')
-  await fresh($)
-  await pit($)
-  expect(w.files.get(NEW_NOTES)).toContain('stint: 2')
-  await setLifecycleRow($, 'off')
-  await w.clock.advance(60_000)
-  await pit($)
-  expect(w.files.get(NOTES)).toContain('stint: 3')
-  expect(w.files.get(NEW_NOTES)).toContain('stint: 2')
-  await setLifecycleRow($, 'on')
-  await w.clock.advance(60_000)
-  await pit($)
-  expect(w.files.get(NEW_NOTES)).toContain('stint: 4')
-  expect(w.files.get(NOTES)).toContain('stint: 3')
+  expect(w.files.get(NEW_NOTES)).toContain('stint: 7')
+  expect(w.files.get(FLAT_NOTES)).toBe(oldText)
 })
 
 test('streams listing reads both layouts; a stream folder holding only work/ is no stream', async ($, on) => {
@@ -2932,28 +2901,25 @@ test('streams listing reads both layouts; a stream folder holding only work/ is 
   expect((await rejoin($)).text).toBe('rejoin: several notes here, pick one with /rejoin <stream>: a, b')
 })
 
-test('lifecycle on: rejoin loads the per-stream notes; the listing and the hint show the same streams', { ...LIFE }, async ($, on) => {
+test('rejoin loads the per-stream notes; the listing and the hint show the same streams', async ($, on) => {
   const w = world(on, OK())
-  w.files.set(MARKER, '')
   w.files.set('/work/.stint/b/notes.md', 'stream: b\nsaved: 2026-10-21T10:00:00.000Z s0\n')
   w.files.set('/work/.stint/c/work/PLAN-x.md', 'z')
   await fresh($)
   expect((await rejoin($)).text).toBe('rejoin: loading stream "b" as the first message.')
 })
 
-test('forbidden names under on: /pit archive and /rejoin work are refused, nothing written or bound; off still allows them', { ...LIFE }, async ($, on) => {
+test('forbidden names: /pit archive and /rejoin work are refused, nothing written or bound; an old flat work-notes.md stays as it is', async ($, on) => {
   const w = world(on, OK())
-  lifecycleRow(on)
-  w.files.set(MARKER, '')
   await fresh($)
   const p = await pit($, 'archive')
   expect(p.text).toContain('"archive" is reserved by the per-stream layout')
   expect(w.forkPrompts).toHaveLength(0)
-  expect([...w.files.keys()].filter(f => f !== MARKER)).toEqual([])
+  expect([...w.files.keys()]).toEqual([])
+  w.files.set(`${CWD}/.stint/work-notes.md`, 'stream: work\n')
   const r = await rejoin($, 'work')
   expect(r.text).toContain('"work" is reserved by the per-stream layout')
-  await setLifecycleRow($, 'off')
-  expect((await pit($, 'archive')).text).toBe('pit: saved .stint/archive-notes.md')
+  expect(w.files.get(`${CWD}/.stint/work-notes.md`)).toBe('stream: work\n')
 })
 
 // ---------- lifecycle L3: the work-folder block ----------
@@ -2973,25 +2939,9 @@ test('lifecycleText: the work path fills every placeholder, no other rooted path
   expect(withLifecycle([{ name: LIFECYCLE_BLOCK, text: 'already' }], text)).toEqual([{ name: LIFECYCLE_BLOCK, text: 'already' }])
 })
 
-test('lifecycle off: no work-folder block, with or without the marker', async ($, on) => {
+test('one work-folder block after the crew one, naming the stream\'s work folder', async ($, on) => {
   const w = world(on, OK())
   baseContext(on)
-  w.files.set(MARKER, '')
-  await fresh($)
-  expect((await ctx($)).blocks.map(b => b.name)).not.toContain(LIFECYCLE_BLOCK)
-})
-
-test('lifecycle on without the marker file: no work-folder block', { ...LIFE }, async ($, on) => {
-  world(on, OK())
-  baseContext(on)
-  await fresh($)
-  expect((await ctx($)).blocks.map(b => b.name)).not.toContain(LIFECYCLE_BLOCK)
-})
-
-test('lifecycle on with the marker: one work-folder block after the crew one, naming the stream\'s work folder', { ...LIFE }, async ($, on) => {
-  const w = world(on, OK())
-  baseContext(on)
-  w.files.set(MARKER, '')
   await fresh($)
   await title($, 'proj')
   const r = await ctx($)
@@ -3000,10 +2950,9 @@ test('lifecycle on with the marker: one work-folder block after the crew one, na
   expect((await $.prompt.context({ blocks: [{ name: LIFECYCLE_BLOCK, text: 'already' }] } as never)).blocks.filter(b => b.name === LIFECYCLE_BLOCK)).toEqual([{ name: LIFECYCLE_BLOCK, text: 'already' }])
 })
 
-test('lifecycle on: the block is skipped when the project\'s CLAUDE.md already holds the marker', { ...LIFE }, async ($, on) => {
+test('the block is skipped when the project\'s CLAUDE.md already holds the marker', async ($, on) => {
   const w = world(on, OK())
   baseContext(on)
-  w.files.set(MARKER, '')
   await fresh($)
   const r = await ctx($, `rules\n${WORK_MARKER}\n- own text`)
   expect(r.blocks.map(b => b.name)).not.toContain(LIFECYCLE_BLOCK)
@@ -3060,10 +3009,9 @@ test('lifecycle prefixes: lowercase, chantier matched in any case, legacy BRIEF-
   expect(lifecycleText('/W/work').split('\n')[1]).toContain('mandates, reports, probes, logs, scratch.')
 })
 
-test('lifecycle on: /pit moves the scratch files of its own work/ to archive/work/, keeps PLAN-, cited and other streams\' files, and says so in the pit line', { ...LIFE }, async ($, on) => {
+test('/pit moves the scratch files of its own work/ to archive/work/, keeps PLAN-, cited and other streams\' files, and says so in the pit line', async ($, on) => {
   const w = world(on, OK(FORK_LINES.map(l => (l.startsWith('deliverable:') ? `deliverable: ${WORK_FILE('REPORT-keep.md')}` : l))))
   const calls = moveWorld(on, w)
-  w.files.set(MARKER, '')
   for (const n of ['BRIEF-a.md', 'REPORT-keep.md', 'PLAN-x.md', 'notes-scratch.txt']) w.files.set(WORK_FILE(n), n)
   w.files.set(WORK_FILE('BRIEF-other.md', 'other'), 'o')
   await fresh($)
@@ -3076,10 +3024,9 @@ test('lifecycle on: /pit moves the scratch files of its own work/ to archive/wor
   expect(calls).toContainEqual(['mv', '-nT', WORK_FILE('BRIEF-a.md'), SWEPT('BRIEF-a.md')])
 })
 
-test('lifecycle on: /pit --save sweeps too; a work/ with nothing to sweep adds nothing to the pit line', { ...LIFE }, async ($, on) => {
+test('/pit --save sweeps too; a work/ with nothing to sweep adds nothing to the pit line', async ($, on) => {
   const w = world(on, OK())
   moveWorld(on, w)
-  w.files.set(MARKER, '')
   w.files.set(WORK_FILE('PLAN-x.md'), 'p')
   await fresh($)
   expect((await pit($, 'proj --save')).text).toBe('pit: saved .stint/proj/notes.md (no clear)')
@@ -3089,21 +3036,9 @@ test('lifecycle on: /pit --save sweeps too; a work/ with nothing to sweep adds n
   expect(w.files.has(SWEPT('REPORT-z.md'))).toBe(true)
 })
 
-test('lifecycle off: nothing is swept and no process is run', async ($, on) => {
-  const w = world(on, OK())
-  const calls = moveWorld(on, w)
-  w.files.set(MARKER, '')
-  w.files.set(WORK_FILE('BRIEF-a.md'), 'b')
-  await fresh($)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.has(WORK_FILE('BRIEF-a.md'))).toBe(true)
-  expect(calls).toEqual([])
-})
-
-test('lifecycle on: a failed move or an existing target leaves the file, is counted in the pit line, and the pit still succeeds', { ...LIFE }, async ($, on) => {
+test('a failed move or an existing target leaves the file, is counted in the pit line, and the pit still succeeds', async ($, on) => {
   const w = world(on, OK())
   moveWorld(on, w, ['BRIEF-bad.md'])
-  w.files.set(MARKER, '')
   w.files.set(WORK_FILE('BRIEF-bad.md'), 'bad')
   w.files.set(WORK_FILE('REPORT-dup.md'), 'new')
   w.files.set(SWEPT('REPORT-dup.md'), 'old')
@@ -3118,9 +3053,8 @@ test('lifecycle on: a failed move or an existing target leaves the file, is coun
   expect(w.files.get(NEW_NOTES)).toContain('stream: proj')
 })
 
-test('lifecycle on: no process API (the call throws) = every move counted failed, files kept, pit succeeds', { ...LIFE }, async ($, on) => {
+test('no process API (the call throws) = every move counted failed, files kept, pit succeeds', async ($, on) => {
   const w = world(on, OK())
-  w.files.set(MARKER, '')
   w.files.set(WORK_FILE('REPORT-a.md'), 'a')
   await fresh($)
   const out = await pit($)
@@ -3145,7 +3079,6 @@ async function promoteWorld($: Engine, on: On, forkText: string | null = OK(), f
   const w = world(on, forkText)
   statWorld(w, on)
   const calls = moveWorld(on, w, failMv)
-  w.files.set(MARKER, '')
   w.files.set(`${CWD}/wip/keep.md`, 'k')
   w.files.set(PSRC, 'report')
   await fresh($)
@@ -3177,7 +3110,7 @@ test('promoteLines + rewritePaths: moved targets relative to the root, one failu
   expect(rewritePaths('see /r/.stint/s/work/a.md and /r/.stint/s/work/ab.md', [{ src: '/r/.stint/s/work/a.md', dst: '/r/wip/a.md' }])).toBe('see /r/wip/a.md and /r/.stint/s/work/ab.md')
 })
 
-test('lifecycle on: a promote clause moves the work file, the pit line says so, and the notes cite the new path', { ...LIFE }, async ($, on) => {
+test('a promote clause moves the work file, the pit line says so, and the notes cite the new path', async ($, on) => {
   const { w, calls } = await promoteWorld($, on, OK(FORK_LINES.map(l => (l.startsWith('deliverable:') ? `deliverable: ${PSRC}` : l))))
   await answer($, `Done.\n${PROMOTE(PSRC, `${CWD}/wip/a.md`)}`)
   const out = await pit($)
@@ -3190,7 +3123,7 @@ test('lifecycle on: a promote clause moves the work file, the pit line says so, 
   expect(notes).not.toContain(PSRC)
 })
 
-test('lifecycle on: a promote of another stream\'s work file is allowed (the orchestrator promotes an executor\'s report)', { ...LIFE }, async ($, on) => {
+test('a promote of another stream\'s work file is allowed (the orchestrator promotes an executor\'s report)', async ($, on) => {
   const { w } = await promoteWorld($, on)
   const other = WORK_FILE('REPORT-x.md', 'exec')
   w.files.delete(PSRC)
@@ -3201,7 +3134,7 @@ test('lifecycle on: a promote of another stream\'s work file is allowed (the orc
   expect(w.files.get(`${CWD}/wip/x.md`)).toBe('x')
 })
 
-test('lifecycle on: every refusal leaves the file in place and names the reason in the pit line', { ...LIFE }, async ($, on) => {
+test('every refusal leaves the file in place and names the reason in the pit line', async ($, on) => {
   const { w } = await promoteWorld($, on)
   w.files.set(`${CWD}/wip/taken.md`, 'old')
   w.files.set(`${CWD}/wip/q.md`, 'q')
@@ -3227,7 +3160,7 @@ test('lifecycle on: every refusal leaves the file in place and names the reason 
   expect(w.files.get(`${CWD}/wip/taken.md`)).toBe('old')
 })
 
-test('lifecycle on: a clause without " -> " and a move that exits non-zero are reported, the pit still succeeds', { ...LIFE }, async ($, on) => {
+test('a clause without " -> " and a move that exits non-zero are reported, the pit still succeeds', async ($, on) => {
   const { w } = await promoteWorld($, on, OK(), ['REPORT-a.md'])
   await answer($, `<!-- ckpt promote: ${PSRC} · promote: ${PSRC} -> ${CWD}/wip/a.md -->`)
   const text = (await pit($)).text
@@ -3237,7 +3170,7 @@ test('lifecycle on: a clause without " -> " and a move that exits non-zero are r
   expect(w.files.get(NEW_NOTES)).toContain('stream: proj')
 })
 
-test('lifecycle on: a clause whose source is gone and target exists was done by an earlier run: silent', { ...LIFE }, async ($, on) => {
+test('a clause whose source is gone and target exists was done by an earlier run: silent', async ($, on) => {
   const { w } = await promoteWorld($, on)
   w.files.delete(PSRC)
   w.files.set(`${CWD}/wip/a.md`, 'report')
@@ -3245,7 +3178,7 @@ test('lifecycle on: a clause whose source is gone and target exists was done by 
   expect((await pit($)).text).toBe('pit: saved .stint/proj/notes.md')
 })
 
-test('lifecycle on: a blocked fork moves nothing', { ...LIFE }, async ($, on) => {
+test('a blocked fork moves nothing', async ($, on) => {
   const { w, calls } = await promoteWorld($, on, 'GATE: blocked - mid synthesis')
   await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))
   expect((await pit($)).text).toContain('could not save')
@@ -3253,7 +3186,7 @@ test('lifecycle on: a blocked fork moves nothing', { ...LIFE }, async ($, on) =>
   expect(calls).toEqual([])
 })
 
-test('lifecycle on: promote runs before the sweep, so the promoted file is moved to the project and not archived; /pit --save promotes too', { ...LIFE }, async ($, on) => {
+test('promote runs before the sweep, so the promoted file is moved to the project and not archived; /pit --save promotes too', async ($, on) => {
   const { w } = await promoteWorld($, on)
   w.files.set(WORK_FILE('REPORT-c.md'), 'c')
   await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))
@@ -3263,30 +3196,11 @@ test('lifecycle on: promote runs before the sweep, so the promoted file is moved
   expect(w.files.has(SWEPT('REPORT-c.md'))).toBe(true)
 })
 
-test('lifecycle off: the promote clause is journaled and ignored: no move, no process call, no hint', async ($, on) => {
-  const w = world(on, OK())
-  statWorld(w, on)
-  const calls = moveWorld(on, w)
-  checkpointRow(on)
-  w.usage = FILL(45)
-  w.files.set(MARKER, '')
-  w.files.set(PSRC, 'report')
-  await fresh($)
-  await title($, 'proj')
-  await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))
-  expect(w.files.get(JOURNAL)).toContain('promote:')
-  expect(await boardNow($)).not.toContain(PHASE_HINT)
-  expect((await pit($)).text).toBe('pit: saved .stint/proj-notes.md')
-  expect(w.files.get(PSRC)).toBe('report')
-  expect(calls).toEqual([])
-})
-
-test('lifecycle on: a promote clause counts as a pit-hint signal like phase: (same floor), never an automatic pit', { ...LIFE }, async ($, on) => {
+test('a promote clause counts as a pit-hint signal like phase: (same floor), never an automatic pit', async ($, on) => {
   const w = world(on, OK())
   statWorld(w, on)
   checkpointRow(on)
   w.usage = FILL(45)
-  w.files.set(MARKER, '')
   await fresh($)
   await title($, 'proj')
   await answer($, PROMOTE(PSRC, `${CWD}/wip/a.md`))

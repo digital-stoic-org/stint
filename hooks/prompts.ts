@@ -82,7 +82,7 @@ After my go, read the \`read_first\` files before acting.`
 export const injectText = (notes: string, auto?: string, kind: AutoKind = 'idle', warn?: string) =>
   `${notes.trimEnd()}\n\n${auto === undefined ? UNPACK_RULES : autoUnpackRules(auto, kind, warn)}`
 
-export const overwriteWarning = (stream: string, mode: Mode = 'off') =>
+export const overwriteWarning = (stream: string, mode: Mode = 'on') =>
   `⚠️ ${streamPaths('', stream, mode).name} was rewritten by another session; its content was merged into these notes and its previous version is in archive/`
 
 export function forkFailure(reason: string): string {

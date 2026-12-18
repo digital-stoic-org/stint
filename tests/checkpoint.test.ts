@@ -107,13 +107,13 @@ test('pad: two digits minimum', () => {
 })
 
 test('journalPath: under <root>/.stint, trailing slashes absorbed', () => {
-  expect(journalPath('/work/repo', 'main')).toBe('/work/repo/.stint/main-journal.md')
-  expect(journalPath('/work/repo/', 'stint-s')).toBe('/work/repo/.stint/stint-s-journal.md')
+  expect(journalPath('/work/repo', 'main')).toBe('/work/repo/.stint/main/journal.md')
+  expect(journalPath('/work/repo/', 'stint-s')).toBe('/work/repo/.stint/stint-s/journal.md')
 })
 
 test('journalRule: names the path and the grep-by-id way, never read whole', () => {
-  const r = journalRule('/r/.stint/main-journal.md')
-  expect(r).toContain('/r/.stint/main-journal.md')
+  const r = journalRule('/r/.stint/main/journal.md')
+  expect(r).toContain('/r/.stint/main/journal.md')
   expect(r).toContain('never read it whole')
   // the space after the id: c07 must not match c070-c079
   expect(r).toContain("grep -A8 '^### cNN '")
@@ -187,7 +187,7 @@ test('hideTrailer: idempotent', () => {
 
 test('RULE_TEXT: teaches the opener and all eleven clauses, names no project path', () => {
   expect(RULE_TEXT).toContain('<!-- ckpt')
-  // promote is taught by the lifecycle block only (lifecycle off = this text byte-identical)
+  // promote is taught by the lifecycle block only (the checkpoint rule stays byte-identical)
   for (const c of CLAUSES.filter(c => c !== 'promote')) expect(RULE_TEXT).toContain(`\`${c}:\``)
   expect(RULE_TEXT).not.toContain('promote')
   expect(RULE_TEXT).not.toMatch(/praxis|CLAUDE\.md|\.claude\/|\/repos\//i)

@@ -638,7 +638,7 @@
           <span class="no">2</span>
           <div>
             <h3>Log.</h3>
-            <p>stint writes each one to <code>.stint/&lt;stream&gt;-journal.md</code> and hides it on screen behind a marker such as <code>&#9656; ckpt: decision, learning</code>. In fullscreen, press the marker to read the raw text.</p>
+            <p>stint writes each one to <code>.stint/&lt;stream&gt;/journal.md</code> and hides it on screen behind a marker such as <code>&#9656; ckpt: decision, learning</code>. In fullscreen, press the marker to read the raw text.</p>
           </div>
         </li>
         <li>
@@ -701,14 +701,14 @@
 
 <div class="proc" id="lifecycle">
   <div class="wrap">
-    <h2>Lifecycle: scratch files with a home <span class="soon-tag">experimental</span></h2>
+    <h2>Lifecycle: scratch files with a home</h2>
     <div class="proc-grid">
       <ol class="steps">
         <li>
           <span class="no">1</span>
           <div>
-            <h3>Opt in.</h3>
-            <p>Per project: set <code>lifecycle</code> to <code>on</code> in <code>/config</code>, then run <code>mkdir -p .stint &amp;&amp; touch .stint/lifecycle</code>.</p>
+            <h3>Nothing to set.</h3>
+            <p>Since 0.7.0 every project uses it. A <code>lifecycle</code> option or a <code>.stint/lifecycle</code> file left from 0.6 is ignored.</p>
           </div>
         </li>
         <li>
@@ -728,7 +728,7 @@
         </li>
       </ol>
       <div>
-      <p class="req">Experimental: tested on a mock host only. The rule is text sent to the model; nothing blocks a write. Turn it off by setting the option to <code>off</code> or deleting <code>.stint/lifecycle</code>; nothing is moved back.</p>
+      <p class="req">Tested on a mock host only. The rule is text sent to the model; nothing blocks a write. Old flat notes and journals (<code>.stint/&lt;stream&gt;-notes.md</code>) are still read and never moved.</p>
       </div>
     </div>
   </div>
@@ -782,7 +782,7 @@
           <li><code>auto-pit</code> Pits by itself when idle or at the ceiling</li>
           <li><code>checkpoint</code> Logs the moments that matter, builds notes</li>
           <li><code>crew</code> Routes work by what must stay in context</li>
-          <li><code>lifecycle</code> Experimental: scratch files per stream, swept at each pit</li>
+          <li><code>lifecycle</code> Scratch files per stream, swept at each pit</li>
           <li><code>debug</code> Traces a pit whose notes did not come back</li>
         </ul>
       </div>

@@ -1,4 +1,4 @@
-// Artifact lifecycle (opt-in, userConfig `lifecycle` on AND the `.stint/lifecycle` marker): the rule text that tells the model where to write its intermediates, as one prompt.context block shaped like crew.ts.
+// Artifact lifecycle (always on since 0.7.0): the rule text that tells the model where to write its intermediates, as one prompt.context block shaped like crew.ts.
 // Pure: no state, no disk. The work folder path comes from streamPaths(...).work, filled into the text by code; the text holds no other project path.
 // One copy per conversation (first request, again after /clear and /compact): after /rename or /rejoin of another stream the path stays the old one, the last line says so.
 

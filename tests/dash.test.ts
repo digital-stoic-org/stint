@@ -275,7 +275,7 @@ test('assemble: the stint field follows the header when given, and is left out o
 // ---------- world ----------
 
 const CWD = '/work'
-const NOTES = `${CWD}/.stint/proj-notes.md`
+const NOTES = `${CWD}/.stint/proj/notes.md`
 type World = {
   statuses: (string | undefined)[]
   board: Board | undefined
@@ -845,7 +845,7 @@ test('pit on the band: saved, then back on track for 3 s; the status line stays 
   const ui = await mountBand($)
   const shown = w.statuses.length
   const out = await run($, 'pit', 'proj')
-  expect(out).toEqual({ text: 'pit: saved .stint/proj-notes.md' })
+  expect(out).toEqual({ text: 'pit: saved .stint/proj/notes.md' })
   expect(await bandText(ui)).toMatch(/saved \d+(\.\d)?k? -> clearing/)
   expect(w.statuses.slice(shown).filter(s => s !== undefined)).toEqual([])
   // the host starts the fresh session (SessionStart clear) before the /clear command resolves

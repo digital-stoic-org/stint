@@ -13,7 +13,7 @@ export type Entry = { n: number; id: string; trailer: string }
 
 export const TRAILER_OPEN = '<!-- ckpt'
 
-// stoa's ten, then `phase` (stint 0.4.0): what just closed, the cue for the /pit hint; then `promote` (lifecycle on only: taught by the lifecycle block, never by RULE_TEXT; parsed in every mode, executed only when lifecycle is on).
+// stoa's ten, then `phase` (stint 0.4.0): what just closed, the cue for the /pit hint; then `promote` (stint 0.6.x: taught by the lifecycle block, never by RULE_TEXT; executed at the next pit).
 export const CLAUSES: Clause[] = ['decision', 'reasoning', 'learning', 'pivot', 'rejected', 'constraint', 'assumption', 'open', 'definition', 'refs', 'phase', 'promote']
 
 // null = journal only (addressable by id, never in the notes).
@@ -64,7 +64,7 @@ export const maxId = (text: string) => parseJournal(text).reduce((m, e) => Math.
 export const entryText = (id: string, iso: string, sid: string, trailer: string) => `### ${id} ${iso} ${sid}\n${trailer}\n\n`
 
 // Root-anchored: the caller passes the session root, never the cwd (a Bash `cd` moves the cwd).
-export const journalPath = (root: string, stream: string, mode: Mode = 'off') => streamPaths(root, stream, mode).journal
+export const journalPath = (root: string, stream: string, mode: Mode = 'on') => streamPaths(root, stream, mode).journal
 
 // Entries of several journal texts as one list, one per id, ascending: the first text wins an id held by two (the layout in force is passed first).
 export function unionEntries(texts: string[]): Entry[] {
@@ -110,7 +110,7 @@ export function unjournaled(answer: string, done: readonly string[]): string {
 // The answer closes a phase: one of its closed trailers holds a `phase:` clause.
 export const hasPhase = (answer: string) => trailersOf(answer).some(t => parseTrailer(t).some(c => c.type === 'phase'))
 
-// The answer holds a `promote:` clause (lifecycle on: it counts as a pit-hint signal like `phase:`).
+// The answer holds a `promote:` clause (it counts as a pit-hint signal like `phase:`).
 export const hasPromote = (answer: string) => trailersOf(answer).some(t => parseTrailer(t).some(c => c.type === 'promote'))
 
 // The `promote:` clauses of one trailer: `<src> -> <dst>`, split on the FIRST ` -> ` (paths may hold spaces); a clause without the arrow comes back as an error item, not dropped.

@@ -25,7 +25,7 @@ claude plugin test <path-to>/stint
 
 | command | does |
 |---|---|
-| `/pit [stream]` | The car comes into the pit: the agent writes its notes to a file, `/clear` runs by itself, and the notes are injected as the first message of the fresh context. The progress, the outcome and a refusal show on the band's board (red for a failure, until the next command); the transcript gets one line, `pit: saved .stint/<stream>-notes.md`. If the host refuses the `/clear`, the board says to type it. |
+| `/pit [stream]` | The car comes into the pit: the agent writes its notes to a file, `/clear` runs by itself, and the notes are injected as the first message of the fresh context. The progress, the outcome and a refusal show on the band's board (red for a failure, until the next command); the transcript gets one line, `pit: saved .stint/<stream>/notes.md`. If the host refuses the `/clear`, the board says to type it. |
 | `/rejoin [stream]` | The car goes back on track: the notes of a stream are injected as the first message of a new session. With no stream it takes the only notes file of the folder, lists them when there are several, and says so when there are none. |
 | `/brief @name <task>` | A prompt template, no code of its own: it asks the model to brief a session (`@name` from ListAgents) or a sub-agent for the task, by the two crew lines on what a brief holds and on the human gate (the same words as in the Crew block). Typed as `/stint:brief` while the team plugin is loaded, whose `/team:brief` skill shares the name. |
 
@@ -92,11 +92,11 @@ Both skip when a pit is already running, when a turn is running, when a draft si
 The fresh session opens with one line, then a short summary of the notes, and waits for you:
 
 ```
-⏸  auto-pitted at 16:43 · 50 min idle · 98k → notes .stint/<stream>-notes.md
-⛔ auto-pitted (ceiling 80%) at 16:43 · 98k → notes .stint/<stream>-notes.md
+⏸  auto-pitted at 16:43 · 50 min idle · 98k → notes .stint/<stream>/notes.md
+⛔ auto-pitted (ceiling 80%) at 16:43 · 98k → notes .stint/<stream>/notes.md
 ```
 
-The pit itself is the `/pit` flow: same notes, same archive, same sweep with lifecycle on.
+The pit itself is the `/pit` flow: same notes, same archive, same sweep.
 
 Option (`/config`, row `stint · Auto-pit`, or `pluginConfigs.stint.options.autopit`):
 
@@ -113,11 +113,11 @@ After an armed `/pit`, if the injected prompt does not reach a turn within 10 se
 
 ## Checkpoints
 
-On by default. stint teaches the model to end a turn that settles a decision, a learning, a rejected path, a change of frame, an open fork or the close of a unit of work with one HTML comment, the trailer: `<!-- ckpt decision: ... · learning: ... -->`. The rule reaches the model as one context block (`stintCheckpoint`) at the start of each conversation, and again after `/clear` and `/compact`. It is left out when your own instructions (`CLAUDE.md`) already hold the opener `<!-- ckpt`. The clauses are `decision`, `reasoning`, `learning`, `pivot`, `rejected`, `constraint`, `assumption`, `open`, `definition`, `refs`, `phase`. `phase` says what just closed; the rule asks for it only when that unit is closed, verified, and its result and open points sit in a deliverable file a fresh session could resume from, never for an ordinary decision. With lifecycle on (see [Lifecycle](#lifecycle-experimental)), a twelfth clause, `promote`, moves a work file into the project; the lifecycle block teaches it, not this rule.
+On by default. stint teaches the model to end a turn that settles a decision, a learning, a rejected path, a change of frame, an open fork or the close of a unit of work with one HTML comment, the trailer: `<!-- ckpt decision: ... · learning: ... -->`. The rule reaches the model as one context block (`stintCheckpoint`) at the start of each conversation, and again after `/clear` and `/compact`. It is left out when your own instructions (`CLAUDE.md`) already hold the opener `<!-- ckpt`. The clauses are `decision`, `reasoning`, `learning`, `pivot`, `rejected`, `constraint`, `assumption`, `open`, `definition`, `refs`, `phase`. `phase` says what just closed; the rule asks for it only when that unit is closed, verified, and its result and open points sit in a deliverable file a fresh session could resume from, never for an ordinary decision. A twelfth clause, `promote`, moves a work file into the project (see [Lifecycle](#lifecycle)); the lifecycle block teaches it, not this rule.
 
 What stint does with a trailer:
 
-- **Journal.** Each trailer of a final answer is written, raw, to `<project root>/.stint/<stream>-journal.md` (same root and stream as the notes; `.stint/<stream>/journal.md` with lifecycle on). A `/rename` before the first save copies the journal to the new name, unless that name already has a journal; otherwise the entries written before the `/rename` stay under the old name, and a message says so. One entry per trailer: a `### cNN <time> <session>` line, then the comment. Entries are only added; to read one, grep its id with the space after it (`grep -A8 '^### c07 ' <journal>`), never read the file whole. A failed write shows `checkpoint not journaled: write failed` on the board for a few seconds and the turn goes on.
+- **Journal.** Each trailer of a final answer is written, raw, to `<project root>/.stint/<stream>/journal.md` (same root and stream as the notes; an old flat `.stint/<stream>-journal.md` is still read, never rewritten). A `/rename` before the first save copies the journal to the new name, unless that name already has a journal; otherwise the entries written before the `/rename` stay under the old name, and a message says so. One entry per trailer: a `### cNN <time> <session>` line, then the comment. Entries are only added; to read one, grep its id with the space after it (`grep -A8 '^### c07 ' <journal>`), never read the file whole. A failed write shows `checkpoint not journaled: write failed` on the board for a few seconds and the turn goes on.
 - **Screen.** The trailer is hidden in the reply. A marker stands in its place, `▸ ckpt: decision, learning`, naming the clauses it holds. In fullscreen a press on the marker shows the raw trailer and a second press hides it. Outside fullscreen only the marker is drawn and the press does nothing; the raw text is then in the journal. The stored message is not changed.
 - **Pit hint.** When the last main-thread answer holds `phase:` and the context holds at least 80k tokens, or 40 % of the window when the window is under 200k (the 🔥 zone of the band), the board reads `good moment to /pit` (with `· auto at <n>%` when it covers the auto-pit message of the red zone). It ranks with the pit's own lines, above the zone messages, and goes at the next prompt, at the next answer without `phase:`, at `/clear` and in a new session. It is a hint only: stint never pits on it.
 
@@ -165,7 +165,7 @@ Option (`/config`, row `stint · Crew`, or `pluginConfigs.stint.options.crew`):
 
 ## Notes file
 
-`<project root>/.stint/<stream>-notes.md` (the folder the session started in, not the shell's current folder; `/clear` and `/rejoin` use the same root). Before each save the previous notes are copied to `.stint/archive/<stream>-notes-<YYYYMMDD-HHMM>.md`. stint never deletes them: Claude Code gives plugins no way to delete a file, so the folder grows until you clean it (`rm .stint/archive/*`). A saved note that /clear cannot re-inject shows `notes not loaded (<reason>): /rejoin <stream>` on the board. At most 8,000 characters. Header: `stream`, `saved`, `status`, `previous_session`, `goal`, `stint`, `journal`, `journal_cursor`. `stint` is the number of the stint the notes hand over to: each successful `/pit` writes the previous value plus one, `/pit --save` keeps it, and a file without the field counts as 1. `journal` is the path of the stream's journal and `journal_cursor` the last entry the notes took in (`c00` when none; a file without it counts as `c00`).
+`<project root>/.stint/<stream>/notes.md` (the folder the session started in, not the shell's current folder; `/clear` and `/rejoin` use the same root). Before each save the previous notes are copied to `.stint/<stream>/archive/<stream>-notes-<YYYYMMDD-HHMM>.md`. stint never deletes them: Claude Code gives plugins no way to delete a file, so the folder grows until you clean it (`rm .stint/<stream>/archive/*`). A saved note that /clear cannot re-inject shows `notes not loaded (<reason>): /rejoin <stream>` on the board. At most 8,000 characters. Header: `stream`, `saved`, `status`, `previous_session`, `goal`, `stint`, `journal`, `journal_cursor`. `stint` is the number of the stint the notes hand over to: each successful `/pit` writes the previous value plus one, `/pit --save` keeps it, and a file without the field counts as 1. `journal` is the path of the stream's journal and `journal_cursor` the last entry the notes took in (`c00` when none; a file without it counts as `c00`).
 
 Each save takes in the journal entries after the cursor, then moves the cursor to the last one. Code copies their clauses word for word into the notes, each line ending with its entry id, such as `use A (c07)`: `decision` and `constraint` go to `decisions`, `learning` and `definition` to `learnings`, `rejected` to `discarded`, `open` to `next`, `assumption` to `unknowns`, `refs` to `read_if_needed`. `reasoning`, `pivot` and `phase` stay in the journal. The fork also writes `crew`: one line per session this stream exchanged with since the last pit and still pending (its name, who briefed whom, what is pending, its notes path only when a message quoted it); a line goes when nothing is pending. Older notes without `crew` load as before. Past the size cap, `crew` lines are cut before the fork's own decisions. The same text twice in a section is kept once, under the lower id. One model fork sees the previous notes and the new entries. It writes the scalars and every line without an id, and it can retire an id: a reversed or superseded decision moves to `discarded` with its id, and an answered question, a finished step or an obsolete learning is removed. The fork cannot write or reword a line ending with an id. With the checkpoint option off, or no journal, the fork writes the whole notes. A cursor past the end of the journal (a journal cut by hand) starts again from `c00`.
 
@@ -173,11 +173,11 @@ Body lists: `read_first`, `read_if_needed`, `deliverable`, `decisions`, `learnin
 
 Do not load stint and stoa together.
 
-## Lifecycle (experimental)
+## Lifecycle
 
-Off by default. Agents leave mandates, reports, probes and logs behind, and these scratch files pile up in the project next to your own. With lifecycle on, each stream gets its own scratch folder under `.stint/`, the model is told to write its intermediate files there, and every pit clears that folder into an archive. stint never deletes a file.
+Agents leave mandates, reports, probes and logs behind, and these scratch files pile up in the project next to your own. So each stream gets its own folder under `.stint/`, with a scratch folder inside it; the model is told to write its intermediate files there, and every pit clears that folder into an archive. stint never deletes a file.
 
-Turn it on per project, in two steps: set `stint · Lifecycle (experimental)` to `on` in `/config` (or `pluginConfigs.stint.options.lifecycle`), then create the marker file in the project root with `mkdir -p .stint && touch .stint/lifecycle`. With the setting `off`, or without the marker file, stint behaves as in 0.5.5: flat files, no block, no sweep, no promote.
+Since 0.7.0 this is the only layout stint writes, with no option to set. Before 0.7.0 it was an opt-in (the `lifecycle` option and a `.stint/lifecycle` marker file); a leftover option or marker file is ignored and can be removed.
 
 Layout, per stream:
 
@@ -188,7 +188,9 @@ Layout, per stream:
 .stint/<stream>/work/           the stream's scratch folder
 ```
 
-The names `archive` and `work` cannot be stream names while lifecycle is on. stint reads both layouts and takes the newest `saved:` of the two, so an older flat file never hides newer notes; it never moves, rewrites or deletes a file of the other layout.
+The names `archive` and `work` cannot be stream names: `/pit` and `/rejoin` refuse them and name the reason. An old flat stream with one of these names (`.stint/work-notes.md`) stays on disk untouched; copy its notes by hand under another stream name.
+
+Old flat files from before 0.7.0 (`.stint/<stream>-notes.md`, `.stint/<stream>-journal.md`, `.stint/archive/`) are still read. stint reads both layouts and takes the newest `saved:` of the two, so an older flat file never hides newer notes, and journal ids continue from the highest of both. It never moves, rewrites or deletes a flat file; the next save of a flat stream writes its per-stream folder.
 
 **Rule block.** Like the crew text, one context block (`stintLifecycle`) reaches the model at the start of each conversation and after `/clear` and `/compact`. It names the stream's work folder and tells the model to write every intermediate there by absolute path, never to create a file named `mandate-*`, `report-*` or `probe-*` in the project, to use no versioned names (`-v2`, `-final`), and how to promote a finished file. It is left out when your own instructions (`CLAUDE.md`) already hold its heading `## Work files (stint)`. Its token cost has not been measured.
 
@@ -208,8 +210,6 @@ Any other name counts as scratch. The pit line reports it: `work/ swept: 2 moved
 - the target's folder exists and the target does not.
 
 A refused file stays in `work/`, and the sweep leaves it alone, so you can correct the clause in a later trailer and retry. A successful promote reads `promoted 1: <target>`. Like `phase`, a `promote` clause counts as a closed unit for the pit hint.
-
-**Turn it off.** Set the option to `off`, or delete `.stint/lifecycle`. Nothing is moved back: the per-stream files stay where they are and both layouts keep being read, the newest notes winning.
 
 Limits:
 
