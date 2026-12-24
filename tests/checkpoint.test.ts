@@ -193,13 +193,14 @@ test('RULE_TEXT: teaches the opener and all eleven clauses, names no project pat
   expect(RULE_TEXT).not.toMatch(/praxis|CLAUDE\.md|\.claude\/|\/repos\//i)
 })
 
-test('RULE_TEXT: phase is taught with the strict condition, and closing a unit of work is a reason to write a trailer', () => {
+test('RULE_TEXT: phase is taught as a clean cut resumable from disk, and closing a unit of work is a reason to write a trailer', () => {
   const line = RULE_TEXT.split('\n').find(l => l.startsWith('- `phase:`')) ?? ''
   expect(line).toContain('what just closed')
-  expect(line).toContain('closed, verified')
-  expect(line).toContain('deliverable file')
-  expect(line).toContain('fresh session could resume')
-  expect(line).toContain('never for an ordinary decision')
+  expect(line).toContain('file to resume from')
+  expect(line).toContain('attention degrades as context grows')
+  expect(line).toContain('a pause or new work next')
+  expect(line).toContain('files on disk enough to resume')
+  expect(line).toContain('never while the same work continues')
   expect(RULE_TEXT).toContain('or closes a unit of work, end your answer')
 })
 

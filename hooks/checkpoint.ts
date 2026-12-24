@@ -169,7 +169,7 @@ Inside, use any of these clauses, omit the empty ones, one clause of about 20 wo
 - \`open:\` unresolved fork
 - \`definition:\` term=meaning
 - \`refs:\` path→anchor or URL
-- \`phase:\` what just closed; only when that unit is closed, verified, and its result and open points sit in a deliverable file a fresh session could resume from; never for an ordinary decision
+- \`phase:\` what just closed → file to resume from; attention degrades as context grows, so mark each clean cut: a pause or new work next, and files on disk enough to resume; never while the same work continues
 
 Keep the \`${TRAILER_OPEN}\` opener exactly as written: tools find trailers by it.`
 
